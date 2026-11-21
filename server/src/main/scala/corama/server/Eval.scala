@@ -12,19 +12,13 @@ import cats.effect.SyncIO
 import scala.util.control.NoStackTrace
 import cats.data.NonEmptyList
 
-trait SyncIOLogging {
-	protected implicit val logOutputSyncIO: LogOutput[SyncIO] = LogOutput[SyncIO](this.getClass)
-}
-
 class EvalError(msg: String, pos: SourcePos, cause: Throwable) extends RuntimeException(s"$msg defined at $pos", cause) with NoStackTrace
 
 // stateless logic to eval a set of
 class Eval(
 	metadata: ClusterConfig,
-	log: Log[IO],
-) extends IOLogging with SyncIOLogging {
-	given Log[IO] = log
-	given syncLog: Log[SyncIO] = Log.from(log)
+	log: Log[SyncIO],
+) extends SyncIOLogging {
 
 	// Run a topology over some values. This is invoked
 	// only on the owning partition.
@@ -59,7 +53,7 @@ class Eval(
 	): SyncIO[Unit] = {
 		// TODO: skip if not debug?
 		val origin = source.origin
-		val continueLog = syncLog.addContext(
+		val continueLog = log.addContext(
 			"topology" -> topologyId.value.toString(),
 			"edge" -> edgeId.hex,
 			"origin" -> origin.instanceId.id,
@@ -107,9 +101,7 @@ class Eval(
 										// we expand each of these into `out` in a
 										// copy of the parent env
 										envs.flatTraverse { env =>
-											println(s"env[$ins] = ${ins.map(env.getOrThrow(_))}")
 											val seq = fn(ins.map(env.getOrThrow(_))).asInstanceOf[Seq[?]]
-											println(s"exploded to seq ${seq}, storing in $out")
 											NonEmptyList.fromList(seq.toList).map { nel =>
 												nel.map { value =>
 													env.updated(out, value)
@@ -122,7 +114,10 @@ class Eval(
 							} catch {
 								case e => throw new EvalError(s"Error evaluating node", pos, e)
 							}
-							results.traverse_(continueTopology(tail, _))
+							results match {
+								case None => evalState.outputs.addNotification(source, edgeId, None, continuation.agg)
+								case Some(envs) => continueTopology(tail, envs)
+							}
 						}
 
 						case Node.Assign(in, out) =>
@@ -217,7 +212,6 @@ class Eval(
 
 									case PStateOp.Get(out: VarId) =>
 										evalState.get(PStateKey(partitionId, ps, path, env)).map { stored =>
-											println(s"pstate get updating out $out with ${stored}")
 											env.updated(out, stored.map(path.codec.decodeEx))
 										}
 

@@ -8,13 +8,14 @@ import cats.data.NonEmptyList
 import cats.effect.Resource
 import corama.server.ratis.Server
 import corama.server.ratis.RatisClusterClient
-import flogger.IOLogging
+import flogger.SyncIOLogging
 import corama.client.TopologyClient
 import corama.client.ApiClient
+import cats.effect.SyncIO
 
-object Cluster extends IOLogging {
+object Cluster extends SyncIOLogging {
 	// Run a full cluster on localhost
-	def runningCluster(config: ClusterConfig, topologies: Topologies)(using log: Log[IO]): ActiveResource[IO, ClusterClient] = {
+	def runningCluster(config: ClusterConfig, topologies: Topologies)(using log: Log[SyncIO]): ActiveResource[IO, ClusterClient] = {
 		{
 			ActiveResource(for {
 				client <- RatisClusterClient(config)
@@ -27,13 +28,13 @@ object Cluster extends IOLogging {
 	}
 
 	// standalone server. Use runningCluster when running a full cluster
-	def runningInstance(config: ClusterConfig, topologies: Topologies, instance: ClusterInstance)(using log: Log[IO]):
+	def runningInstance(config: ClusterConfig, topologies: Topologies, instance: ClusterInstance)(using log: Log[SyncIO]):
 		ActiveResource[IO, Server] =
 	{
 		val instanceLog = log.addContext("instance" -> instance.id.id.toString())
 		ActiveResource(for {
 			_ <- Resource.eval(IO.whenA(config.numInstances < 3)(
-				log.warn(s"Running a cluster with only ${config.numInstances} is not robust; at least 3 are required for HA + durability")
+				log.warn(s"Running a cluster with only ${config.numInstances} is not robust; at least 3 are required for HA + durability").to[IO]
 			))
 			client <- RatisClusterClient(config)
 			pair <- Server(config, topologies, instance, client)(using instanceLog).resource
@@ -41,7 +42,7 @@ object Cluster extends IOLogging {
 	}
 
 	// Run a mock cluster without real IO (stubs out ratis, grpc, network & disk)
-	def inMemoryCluster(config: ClusterConfig, topologies: Topologies)(using log: Log[IO]): ActiveResource[IO, TopologyClient] = {
+	def inMemoryCluster(config: ClusterConfig, topologies: Topologies)(using log: Log[SyncIO]): ActiveResource[IO, TopologyClient] = {
 		val res = for {
 			groups <- Resource.eval(config.tasks.traverse { taskId =>
 				InMemoryGroup(config, taskId).map(taskId -> _)

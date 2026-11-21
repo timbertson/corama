@@ -19,13 +19,14 @@ import java.io.File
 import scala.concurrent.blocking
 import scala.jdk.CollectionConverters.*
 import flogger.Log
-import flogger.IOLogging
+import flogger.SyncIOLogging
 import corama.server.ClusterConfig
 import java.net.InetSocketAddress
 import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder
 import corama.ActiveResource
 import cats.data.NonEmptyList
 import corama.error.Util
+import cats.effect.SyncIO
 
 trait Server {
 	def instanceId: InstanceId
@@ -33,15 +34,15 @@ trait Server {
 
 class RatisServer(val instanceId: InstanceId, val server: RaftServer, val client: RatisClusterClient) extends Server
 
-object Server extends IOLogging {
-	private [corama] def apply(config: ClusterConfig, topologies: Topologies, instance: ClusterInstance, clusterClient: RatisClusterClient)(using log: Log[IO]):
+object Server extends SyncIOLogging {
+	private [corama] def apply(config: ClusterConfig, topologies: Topologies, instance: ClusterInstance, clusterClient: RatisClusterClient)(using log: Log[SyncIO]):
 		ActiveResource[IO, Server] =
 	{
 		val storagePath = Path(s"${config.dataRoot}/node-${instance.id.id}")
 
 		val res: Resource[IO, (Server, IO[Nothing])] = for {
 			networkConfig <- Resource.eval(config.networkConfig.getIO(instance.id))
-			_ <- Resource.eval(log.debug(s"Creating $storagePath"))
+			_ <- Resource.eval(log.debug(s"Creating $storagePath").to[IO])
 			_ <- Resource.eval(Files.forIO.createDirectories(storagePath))
 
 			firstGroup <- Resource.eval(IO.fromTry(config.raftGroup(instance.tasks.head)))
@@ -70,7 +71,7 @@ object Server extends IOLogging {
 			
 			(incomingEvalRouter, evalRouterBg) <- IncomingEvalRouter(config).resource
 
-			_ <- Resource.eval(log.info(s"Starting server on ${networkConfig}"))
+			_ <- Resource.eval(log.info(s"Starting server on ${networkConfig}").to[IO])
 			_ <- Resource.eval(IO.blocking {
 				server.start()
 			})
@@ -114,10 +115,10 @@ object Server extends IOLogging {
 	}
 
 	// add any groups not already registered (e.g. recovered from storage on restart)
-	private def joinGroups(client: RatisClusterClient, instance: ClusterInstance)(using log: Log[IO]): IO[Unit] = {
+	private def joinGroups(client: RatisClusterClient, instance: ClusterInstance)(using log: Log[SyncIO]): IO[Unit] = {
 		instance.tasks.traverse_ { taskId =>
 			client.invokeRaft(taskId) { client =>
-				log.debug(s"joining group ${client.group.getGroupId()} of size ${client.group.getPeers().size()} for task ${taskId}") *>
+				log.debug(s"joining group ${client.group.getGroupId()} of size ${client.group.getPeers().size()} for task ${taskId}").to[IO] *>
 				IO(blocking {
 					client.raft.getGroupManagementApi(instance.peerId).add(client.group, true)
 				})
@@ -131,7 +132,7 @@ object Server extends IOLogging {
 		address: InetSocketAddress,
 		instanceController: InstanceController,
 		apiController: ApiController,
-	)(using log: Log[IO]): Resource[IO, io.grpc.Server] = {
+	)(using log: Log[SyncIO]): Resource[IO, io.grpc.Server] = {
 		import fs2.grpc.syntax.all._
 		for {
 			instanceService <- rpc.CoramaInstanceFs2Grpc.bindServiceResource(instanceController)
@@ -141,7 +142,7 @@ object Server extends IOLogging {
 				.addService(instanceService)
 				.addService(apiService)
 				.resource[IO]
-			_ <- Resource.eval(log.debug(s"starting GRPC service on ${address}"))
+			_ <- Resource.eval(log.debug(s"starting GRPC service on ${address}").to[IO])
 			_ <- Resource.eval(IO(server.start()))
 		} yield server
 	}
@@ -157,7 +158,7 @@ object Server extends IOLogging {
 		topologies: Topologies,
 		clusterClient: InMemoryClusterClient,
 		instance: ClusterInstance
-	)(using log: Log[IO]): ActiveResource[IO, InMemoryServer] = {
+	)(using log: Log[SyncIO]): ActiveResource[IO, InMemoryServer] = {
 		val res = for {
 			(incomingEvalRouter, evalRouterBg) <- IncomingEvalRouter(config).resource
 			taskResources <- instance.tasks.traverse { taskId =>

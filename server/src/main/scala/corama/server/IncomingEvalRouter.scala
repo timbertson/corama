@@ -8,6 +8,9 @@ import cats.effect.std.Random
 import corama.*
 import corama.error.Util.err
 import cats.effect.Clock
+import scala.util.Failure
+import scala.util.Success
+import scala.util.Try
 
 // manages incoming eval messages for a single instance
 // TODO: do we need to prevent leaks? Should we cap slot availability?
@@ -40,15 +43,19 @@ class IncomingEvalRouter(config: ClusterConfig, slots: Ref[IO, Map[EvalId, Local
 		}
 	}
 	
-	def invoke(evalId: EvalId, edge: EdgeId, value: Option[Bytes]): IO[Unit] = {
+	def invoke(evalId: EvalId, edge: EdgeId, value: Try[Option[Bytes]]): IO[Unit] = {
 		for {
 			map <- slots.get
 			// TODO: classify as 404
 			slot <- map.get(evalId).fold(IO.raiseError(err(s"No slot for $evalId")))(IO.pure)
-			value <- value.traverse { bytes =>
-				IO.fromTry(slot.agg.codec.decode(bytes))
+			_ <- value match {
+				case Success(bytesOpt) => {
+					bytesOpt.traverse { bytes =>
+						IO.fromTry(slot.agg.codec.decode(bytes))
+					}.flatMap(slot.notify(edge, _))
+				}
+				case Failure(e) => slot.fail(e)
 			}
-			_ <- slot.notify(edge, value)
 		} yield ()
 	}
 }

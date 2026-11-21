@@ -7,8 +7,8 @@ import flogger.Log
 import corama.server.ClusterConfig
 import corama.server.Cluster
 import corama.client.TopologyClient
-import flogger.IOLogging
 import corama.internal.PrettyPrint
+import flogger.SyncIOLogging
 
 /** A slice of `example.HelloWorldModule` rewritten in [[Flow]], as an API check.
   *
@@ -20,9 +20,9 @@ import corama.internal.PrettyPrint
   * `Object`, and the fan-out at `.each(Ops.EXPLODE, "*ticketIds").out("*ticketId")`
   * is invisible in the types. Here the same shape typechecks, and `Interp` runs it.
   */
-object Example extends IOApp with IOLogging {
+object Example extends IOApp with SyncIOLogging {
 	import io.circe.generic.auto._
-	implicit val log: Log[IO] = Log.empty
+	implicit val log: Log[SyncIO] = Log.empty
 
 	case class Ticket(id: Long, requester: String, description: String)
 	object Ticket {
@@ -158,8 +158,8 @@ object Example extends IOApp with IOLogging {
 					}
 
 					for {
-						_ <- log.info(s"Cluster config: ${config}")
-						_ <- log.info(s"Topologies:\n${PrettyPrint.format(topologies)}")
+						_ <- log.info(s"Cluster config: ${config}").to[IO]
+						_ <- log.info(s"Topologies:\n${PrettyPrint.format(topologies)}").to[IO]
 						_ <- tickets.traverse_(createTicket)
 						_ <- assignTicket(111L, 1L)
 						_ <- assignTicket(111L, 2L)

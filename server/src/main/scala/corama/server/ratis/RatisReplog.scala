@@ -3,15 +3,16 @@ package corama.server.ratis
 import corama.server.*
 import cats.effect.IO
 import corama.*
-import flogger.IOLogging
+import flogger.SyncIOLogging
 import flogger.Log
 import fs2.Stream
 import org.apache.ratis.protocol.exceptions.NotLeaderException
+import cats.effect.SyncIO
 
 final class RatisRepLog(
 	proposer: LocalProposer,
 	stateMachine: StateMachine,
-)(using Log[IO]) extends RepLog with IOLogging {
+)(using Log[SyncIO]) extends RepLog with SyncIOLogging {
 	def submit(update: ReplicationUpdate): IO[Proposal] = {
 		IO.pure {
 			Proposal(IO.fromCompletableFuture {

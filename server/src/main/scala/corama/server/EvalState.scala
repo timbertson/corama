@@ -149,7 +149,6 @@ object EvalContinuation {
 				envs = envs.toList.map { env =>
 					rpc.Env.of(
 						items = env.toList.map { (varId, value) =>
-							println(s"Encoding ${value} with ${varId.codec} @ ${varId}")
 							rpc.EnvItem.of(varId = varId.id, value = ByteString.copyFrom(varId.codec.asAnyF.encode(value)))
 						}
 					)

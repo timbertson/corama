@@ -18,9 +18,12 @@ import corama.InstanceId
 import corama.internal.NodeId
 import streamdsl.rpc.NotifyRequest
 import flogger.Log
-import flogger.IOLogging
+import flogger.SyncIOLogging
 import java.time.Instant
 import corama.error.Util.asAnyF
+import scala.util.Failure
+import scala.util.Success
+import cats.effect.SyncIO
 
 class InstanceController(
 	config: ClusterConfig,
@@ -28,14 +31,14 @@ class InstanceController(
 	requestResolver: RequestResolver,
 	incomingEvalRouter: IncomingEvalRouter,
 	tasks: IOMap[TaskId, ServerTask],
-)(using log: Log[IO]) extends streamdsl.rpc.CoramaInstanceFs2Grpc[IO, Metadata] with IOLogging {
+)(using log: Log[SyncIO]) extends streamdsl.rpc.CoramaInstanceFs2Grpc[IO, Metadata] with SyncIOLogging {
 	private def requireLeader(id: TaskId): IO[ServerTask] = tasks.use(id) { serverTask =>
 		serverTask.requireLeader.as(serverTask)
 	}
 	
 	private def logErrors[A](desc: => String)(io: IO[A]): IO[A] = {
 		io.handleErrorWith { e =>
-			log.warn(s"error $desc", e) *> IO.raiseError(e)
+			log.warn(s"error $desc", e).to[IO] *> IO.raiseError(e)
 		}
 	}
 
@@ -65,10 +68,15 @@ class InstanceController(
 
 	override def notify(request: NotifyRequest, ctx: Metadata): IO[Empty] = GrpcError.wrap {
 		logErrors(s"notifying evalId ${request.evalId}") {
+			val value = if (request.failure) {
+				Failure(new RuntimeException("Evaluation failed"))
+			} else {
+				Success(request.value.map(_.toByteArray()))
+			}
 			incomingEvalRouter.invoke(
 				EvalId(request.evalId),
 				EdgeId(request.edge),
-				request.value.map(_.toByteArray())
+				value,
 			).as(Empty())
 		}
 	}

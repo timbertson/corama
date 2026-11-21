@@ -5,7 +5,8 @@ import cats.effect.kernel.Ref
 import cats.effect.std.Queue
 import corama.InstanceId
 import fs2.Stream
-import flogger.{Log, IOLogging}
+import flogger.{Log, SyncIOLogging}
+import cats.effect.SyncIO
 
 class NotLeader(val leader: Option[InstanceId])
 	extends RuntimeException(s"not the leader (hint: ${leader.fold("unknown")(_.id.toString)})")
@@ -39,7 +40,7 @@ final class InMemoryRepLog(
 	applyDelay: IO[Unit],
 	pendingApply: Queue[IO, (LogIndex, ReplicationUpdate)],
 	appliedOffsetsQueue: Queue[IO, LogIndex],
-)(using Log[IO]) extends RepLog with IOLogging {
+)(using Log[SyncIO]) extends RepLog with SyncIOLogging {
 	private val log = Ref.unsafe[IO, Vector[(LogIndex, ReplicationUpdate)]](Vector.empty)
 	private val appliedRef = Ref.unsafe[IO, LogIndex](LogIndex(0))
 	private val taskLeadership = group.leadership(instanceId)
@@ -80,7 +81,7 @@ object RepLog {
 		group: InMemoryGroup,
 		onApply: (LogIndex, ReplicationUpdate) => IO[Unit] = (_, _) => IO.unit,
 		applyDelay: IO[Unit] = IO.unit,
-	)(using Log[IO]): IO[InMemoryRepLog] = {
+	)(using Log[SyncIO]): IO[InMemoryRepLog] = {
 		for {
 			pendingApply <- Queue.unbounded[IO, (LogIndex, ReplicationUpdate)]
 			offsets <- Queue.unbounded[IO, LogIndex]

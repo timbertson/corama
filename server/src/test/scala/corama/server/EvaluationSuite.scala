@@ -1,9 +1,8 @@
 package corama.server
 
-import cats.syntax.all.*
-import cats.effect.IO
-import flogger.*
 import weaver.scalacheck.Checkers
+import flogger.*
+import flogger.weaverlog.*
 
 object EvaluationSuite extends CoramaSuite {
 	import Fixtures.*
@@ -16,8 +15,8 @@ object EvaluationSuite extends CoramaSuite {
 			runSync <- RunSync.gen
 		} yield (topology, runSync)
 		forall.withConfig(checkConfig
-			// .withPerPropertyParallelism(1)
-			// .withInitialSeed(org.scalacheck.rng.Seed.fromBase64("InbV10NadZ2Ad1lHST7nRvDRMRXiA9q7ZMM9KKS4VaL=").toOption)
+			.withPerPropertyParallelism(1)
+			.withInitialSeed(org.scalacheck.rng.Seed.fromBase64("InbV10NadZ2Ad1lHST7nRvDRMRXiA9q7ZMM9KKS4VaL=").toOption)
 		)(gen) { (ctx, runSync) =>
 			val body = Cluster.inMemoryCluster(clusterConfig, ctx.topologies).use { client =>
 				for {
@@ -26,12 +25,7 @@ object EvaluationSuite extends CoramaSuite {
 					results = ctx.streamTopologies.map(ack.result)
 				} yield success
 			}
-			runSync(
-				ctx.streamTopologies.toList.traverse_ { t =>
-					IO(println(t.topology.prettyPrint))
-				} *>
-				body
-			)
+			runSync(body)
 		}
 	}
 }

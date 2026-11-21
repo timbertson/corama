@@ -4,10 +4,8 @@ import scala.concurrent.duration.*
 import corama.InstanceId
 import cats.data.NonEmptyList
 import org.scalacheck.Gen
-import cats.Show
 
 object Fixtures {
-	implicit def showAny[A]: Show[A] = Show.fromToString
 	val taskId = TaskId(1)
 	val leaderId = InstanceId("leader")
 	val followerId1 = InstanceId("follower-1")

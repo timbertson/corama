@@ -17,7 +17,7 @@ import cats.syntax.all.*
 import corama.*
 import corama.error.Util
 import corama.server.db.RocksDb
-import flogger.IOLogging
+import flogger.SyncIOLogging
 import flogger.Log
 import fs2.Stream
 
@@ -92,7 +92,7 @@ final class ServerTask private[server] (
 	submissions: Queue[IO, ServerTask.Submission],
 	outputsQueue: Queue[IO, (EvalState.Outputs, Option[ServerTask.PendingAck])],
 	pendingAcks: Queue[IO, ServerTask.PendingAck],
-)(using log: Log[IO]) extends IOLogging {
+)(using log: Log[SyncIO]) extends SyncIOLogging {
 	import TaskCommand.*
 	import ServerTask.*
 
@@ -249,7 +249,7 @@ final class ServerTask private[server] (
 			case (evalState, Left(failure)) => {
 				// evaluation failed, send a nack
 				val outputs = new EvalState.Outputs(deadline = None)
-				log.warn(s"Evaluation failed", failure.error) *>
+				log.warn(s"Evaluation failed", failure.error).to[IO] *>
 				failure.notifications.traverse_ { (origin, edgeId) =>
 					outputs.addFailureNotification(origin, edgeId)
 				}.to[IO] *>
@@ -312,7 +312,7 @@ final class ServerTask private[server] (
 				outputs.deadline.traverse { deadline =>
 					Clock[IO].realTimeInstant.flatMap { now =>
 						val keep = deadline.isAfter(now)
-						IO.whenA(!keep)(log.debug(s"Dropping outputs for eval with deadline ${deadline}"))
+						IO.whenA(!keep)(log.debug(s"Dropping outputs for eval with deadline ${deadline}").to[IO])
 							.as(keep)
 					}
 				}.map(_.getOrElse(true))
@@ -460,7 +460,7 @@ object ServerTask {
 		evalRouter: IncomingEvalRouter,
 
 		maxInFlight: Int = 16,
-	)(using log: Log[IO]): ActiveResource[IO, ServerTask] = {
+	)(using log: Log[SyncIO]): ActiveResource[IO, ServerTask] = {
 		ActiveResource(for {
 			commands <- Resource.eval(Queue.bounded[IO, TaskCommand[?]](10))
 			submissions <- Resource.eval(Queue.bounded[IO, Submission](10))

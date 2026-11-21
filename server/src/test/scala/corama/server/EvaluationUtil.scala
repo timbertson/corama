@@ -6,6 +6,7 @@ import corama.Flow
 import cats.data.NonEmptyList
 import izumi.reflect.Tag
 import corama.error.Util.asAnyF
+import corama.internal.PrettyPrint
 
 object Evaluation {
 
@@ -244,6 +245,7 @@ object Evaluation {
 	}
 
 	case class TopologyCtx(topologies: Topologies, depot: Depot[LS], streamTopologies: NonEmptyList[StreamTopology[LS, LS]]) {
+		override def toString(): String = s"TopologyCtx(\n${PrettyPrint.format(topologies)}\n)"
 	}
 
 	def genTopology: Gen[TopologyCtx] = {

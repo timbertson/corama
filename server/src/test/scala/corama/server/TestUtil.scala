@@ -6,7 +6,7 @@ import cats.Show
 import flogger.Log
 import cats.effect.IO
 import cats.effect.testkit.TestControl
-import flogger.IOLogging
+import flogger.SyncIOLogging
 import weaver.scalacheck.Checkers
 import weaver.SimpleIOSuite
 import cats.Monoid
@@ -18,12 +18,13 @@ import scala.collection.immutable.Queue
 import cats.effect.unsafe.IORuntimeConfig
 import org.scalacheck.Gen
 import weaver.scalacheck.CheckConfig
+import cats.effect.SyncIO
 
 abstract class CoramaSuite extends SimpleIOSuite with Checkers {
 	override def checkConfig: CheckConfig = super.checkConfig.withMinimumSuccessful(500)
 }
 
-object TestUtil extends IOLogging {
+object TestUtil extends SyncIOLogging {
 	def expectSeq(expectations: Seq[Expectations]): Expectations = {
 		if (expectations.isEmpty) {
 			Monoid[Expectations].empty // "success", but accessible outside the helpers trait
@@ -42,11 +43,11 @@ object TestUtil extends IOLogging {
 	def hint[A](value: A) = new Hint(value)
 
 	implicit def showAny[A]: Show[A] = Show.fromToString
-	
-	class LogBuffer(underlying: Log[IO]) {
-		val ref = Ref.unsafe[IO, Queue[(Level, ju.Map[String, String], String, Option[Throwable])]](Queue.empty)
+
+	class LogBuffer(underlying: Log[SyncIO]) {
+		val ref = Ref.unsafe[SyncIO, Queue[(Level, ju.Map[String, String], String, Option[Throwable])]](Queue.empty)
 		
-		def flush: IO[Unit] = {
+		def flush: SyncIO[Unit] = {
 			val output = underlying.output
 			ref.get.flatMap { entries =>
 				entries.traverse_ {
@@ -60,44 +61,44 @@ object TestUtil extends IOLogging {
 	}
 
 	object LogBuffer {
-		class LogOutputWrapper(ref: LogBuffer, underlying: LogOutput[IO]) extends LogOutput[IO] {
+		class LogOutputWrapper(ref: LogBuffer, underlying: LogOutput[SyncIO]) extends LogOutput[SyncIO] {
 			override val name: String = underlying.name
 
-			override def log(level: Level, ctx: ju.Map[String, String], msg: => String): IO[Unit] = {
+			override def log(level: Level, ctx: ju.Map[String, String], msg: => String): SyncIO[Unit] = {
 				ref.ref.update(_.appended((level, ctx, msg, None)))
 			}
 
-			override def log(level: Level, ctx: ju.Map[String, String], msg: => String, error: Throwable): IO[Unit] = {
+			override def log(level: Level, ctx: ju.Map[String, String], msg: => String, error: Throwable): SyncIO[Unit] = {
 				ref.ref.update(_.appended((level, ctx, msg, Some(error))))
 			}
 
-			override def isEnabledFor(level: Level): IO[Boolean] = underlying.isEnabledFor(level)
+			override def isEnabledFor(level: Level): SyncIO[Boolean] = underlying.isEnabledFor(level)
 		}
 
-		class LogWrapper(ref: LogBuffer, underlying: Log[IO]) extends Log[IO] {
-			override def output(implicit implicitOutput: LogOutput[IO]): LogOutput[IO] =
+		class LogWrapper(ref: LogBuffer, underlying: Log[SyncIO]) extends Log[SyncIO] {
+			override def output(implicit implicitOutput: LogOutput[SyncIO]): LogOutput[SyncIO] =
 				new LogOutputWrapper(ref, underlying.output(using implicitOutput))
 
 			override def unsafeContext: ju.Map[String, String] = underlying.unsafeContext
 
-			override def addContext(ctx: (String, String)*): Log[IO] = {
+			override def addContext(ctx: (String, String)*): Log[SyncIO] = {
 				new LogWrapper(ref, underlying.addContext(ctx*))
 			}
 		}
 	}
 
 	class RunSyncFn(seed: String) extends Expectations.Helpers {
-		def apply(io: Log[IO] ?=> IO[Expectations])(using baseLog: Log[IO]): Expectations = {
+		def apply(io: Log[SyncIO] ?=> IO[Expectations])(using baseLog: Log[SyncIO]): Expectations = {
 			import cats.effect.unsafe.implicits.global
 
 			val ref = new LogBuffer(baseLog)
-			given log: Log[IO] = new LogBuffer.LogWrapper(ref, baseLog)
+			given log: Log[SyncIO] = new LogBuffer.LogWrapper(ref, baseLog)
 			val fullTask: IO[Expectations] = {
-				log.info(s"-- starting test case") *> io.attempt.flatMap {
-					case Left(err) => ref.flush *> IO.raiseError(err)
+				log.info(s"-- starting test case").to[IO] *> io.attempt.flatMap {
+					case Left(err) => ref.flush.to[IO] *> IO.raiseError(err)
 					case Right(expectations) => {
 						IO.whenA(expectations.run.isInvalid) {
-							ref.flush
+							ref.flush.to[IO]
 						}.as(expectations)
 					}
 				}

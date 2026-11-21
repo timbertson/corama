@@ -11,21 +11,22 @@ import streamdsl.rpc
 import corama.error.Util
 import corama.Topologies
 import corama.AckReturns
-import flogger.IOLogging
 import flogger.Log
+import cats.effect.SyncIO
+import flogger.SyncIOLogging
 
 // wraps an ApiClient with a typed API & codec support
-class TopologyClient(topologies: Topologies, base: ApiClient) extends IOLogging {
+class TopologyClient(topologies: Topologies, base: ApiClient) extends SyncIOLogging {
 	private val ackCodec = AckReturns.codec(topologies)
 
-	def append[A](depot: Depot[A], value: A)(using codec: Codec[A])(using log: Log[IO]): IO[AckReturns] = {
+	def append[A](depot: Depot[A], value: A)(using codec: Codec[A])(using log: Log[SyncIO]): IO[AckReturns] = {
 		val request = rpc.AppendRequest.of(
 			depot = depot.id.value,
 			value = ByteString.copyFrom(codec.encode(value)),
 			partition = None
 		)
 
-		log.debug(s"appending to ${depot.id}") *>
+		log.debug(s"appending to ${depot.id}").to[IO] *>
 		base.stub.append(request, Metadata()).flatMap { response =>
 			for {
 				bytes <- Util.require("response.value", response.value)
@@ -37,7 +38,7 @@ class TopologyClient(topologies: Topologies, base: ApiClient) extends IOLogging 
 	def query[S, R](query: QueryTopology[S, R], value: S)
 		(using sourceCodec: Codec[S])
 		(using responseCodec: Codec[R])
-		(using log: Log[IO]): IO[R] =
+		(using log: Log[SyncIO]): IO[R] =
 	{
 		val request = rpc.QueryRequest.of(
 			query = query.id.value,
@@ -45,7 +46,7 @@ class TopologyClient(topologies: Topologies, base: ApiClient) extends IOLogging 
 			partition = None,
 		)
 
-		log.debug(s"querying ${query.id}") *>
+		log.debug(s"querying ${query.id}").to[IO] *>
 		base.stub.query(request, Metadata()).flatMap { response =>
 			for {
 				bytes <- Util.require("response.value", response.value)
@@ -56,7 +57,7 @@ class TopologyClient(topologies: Topologies, base: ApiClient) extends IOLogging 
 }
 
 object TopologyClient {
-	def apply(config: ClientConfig, topologies: Topologies)(using log: Log[IO]): Resource[IO, TopologyClient] = {
+	def apply(config: ClientConfig, topologies: Topologies)(using log: Log[SyncIO]): Resource[IO, TopologyClient] = {
 		ApiClient(config).map(new TopologyClient(topologies, _))
 	}
 }

@@ -8,15 +8,16 @@ import streamdsl.rpc.AppendRequest
 import streamdsl.rpc.QueryRequest
 import streamdsl.rpc.Response
 import flogger.Log
-import flogger.IOLogging
+import flogger.SyncIOLogging
 import scala.util.Success
 import scala.util.Try
+import cats.effect.SyncIO
 
 class ApiController(
 	clusterConfig: ClusterConfig,
 	clusterClient: ClusterClient,
 	requestResolver: RequestResolver
-)(using log: Log[IO]) extends rpc.CoramaFs2Grpc[IO, Metadata] with IOLogging {
+)(using log: Log[SyncIO]) extends rpc.CoramaFs2Grpc[IO, Metadata] with SyncIOLogging {
 	// TODO: accept requests without an explicit partition
 	override def append(request: AppendRequest, ctx: Metadata): IO[Response] = {
 		val tryPartition = request.partition.map(PartitionId.apply) match {
@@ -45,7 +46,7 @@ class ApiController(
 			taskId = clusterConfig.taskFor(partition)
 			fetch = for {
 				leader <- clusterClient.requireCurrentLeader(taskId)
-				_ <- log.debug(s"Resolved partition task $taskId ($partition) to leader $leader")
+				_ <- log.debug(s"Resolved partition task $taskId ($partition) to leader $leader").to[IO]
 				response <- clusterClient.invokeGrpc(leader)(block)
 			} yield response
 			// result <- Retry(fetch)

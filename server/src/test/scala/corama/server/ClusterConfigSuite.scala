@@ -4,6 +4,7 @@ import weaver.SimpleIOSuite
 import weaver.scalacheck.Checkers
 import org.scalacheck.Gen
 import cats.data.NonEmptyList
+import TestUtil.*
 
 object ClusterConfigSuite extends SimpleIOSuite with Checkers {
 	import Fixtures.*
