@@ -5,9 +5,12 @@ import io.grpc.Status
 import io.grpc.Status.Code
 import awry.TaggedError
 import cats.Show
+import io.grpc.Metadata
+import io.grpc.StatusRuntimeException
 
 sealed trait ErrorTag {
 	def grpcCode: Status.Code
+	def setTrailers(trailers: Metadata): Unit = ()
 }
 
 type ApiError = TaggedError[ErrorTag]
@@ -28,8 +31,31 @@ object ErrorTag {
 		case Unknown => "Unknown"
 	}
 
+	val leaderHeader = Metadata.Key.of("x-corama-current-leader", Metadata.ASCII_STRING_MARSHALLER)
+
 	case class NotLeader(val leader: Option[InstanceId]) extends ErrorTag {
 		def grpcCode: Code = Code.UNAVAILABLE
+		override def setTrailers(trailers: Metadata): Unit = {
+			trailers.put(leaderHeader, leader.map(_.id).getOrElse(""))
+		}
+	}
+	
+	def extract(err: Throwable): ErrorTag = {
+		err match {
+			case err: StatusRuntimeException => err.getStatus().getCode() match {
+				case Code.UNAVAILABLE if err.getTrailers().containsKey(leaderHeader) => {
+					val leaderHint = Option(err.getTrailers().get(leaderHeader))
+						.filter(_.nonEmpty)
+						.map(InstanceId.apply)
+					NotLeader(leaderHint)
+				}
+				case Code.NOT_FOUND => NotFound
+				case Code.DEADLINE_EXCEEDED => Timeout
+				case _ => Unknown
+			}
+
+			case _ => Unknown
+		}
 	}
 
 	case object NotFound extends ErrorTag {

@@ -18,8 +18,9 @@ import corama.PartitionId
 import cats.effect.std.Random
 import scala.concurrent.duration.*
 import corama.client.ClientConfig
-import scala.util.Failure
-import scala.util.Success
+import retry.RetryPolicy
+import corama.client.Retry
+import retry.RetryPolicies
 
 case class PerInstance[T](default: Option[T], overrides: Map[InstanceId, T]) {
 	def get(id: InstanceId): Try[T] = {
@@ -66,6 +67,7 @@ case class ClusterConfig private(
 	numPartitions: Int,
 	dataRoot: String,
 	evalTimeout: FiniteDuration,
+	grpcRetry: RetryPolicy[IO, Any]
 ) {
 	val numTasks = tasks.size
 	val numInstances = instances.size
@@ -93,7 +95,7 @@ case class ClusterConfig private(
 
 	def clientConfig: ClientConfig = {
 		val nc = networkConfig.any.get
-		ClientConfig(nc.advertisedAddress, nc.grpcPort)
+		ClientConfig(nc.advertisedAddress, nc.grpcPort, retryPolicy = grpcRetry)
 	}
 
 	def groupId(taskId: TaskId): RaftGroupId = {
@@ -184,6 +186,7 @@ object ClusterConfig {
 		numPartitions: Int,
 		evalTimeout: FiniteDuration,
 		clusterId: Option[String] = None,
+		grpcRetry: RetryPolicy[IO, Any] = Retry.default
 	): Try[ClusterConfig] = {
 		assignTasks(numTasks, instances).map { (tasks, instances) =>
 			new ClusterConfig(
@@ -194,6 +197,7 @@ object ClusterConfig {
 				networkConfig = networkConfig,
 				dataRoot = dataRoot,
 				evalTimeout = evalTimeout,
+				grpcRetry = grpcRetry
 			)
 		}
 	}
@@ -205,6 +209,8 @@ object ClusterConfig {
 		numTasks: Int,
 		numPartitions: Int,
 		evalTimeout: FiniteDuration,
+		// allow one retry to resolve leadership changes transparently
+		grpcRetry: RetryPolicy[IO, Any] = RetryPolicies.limitRetries(1)
 	): IO[ClusterConfig] = {
 		for {
 			instanceIds <- IO.fromTry(genIds(numInstances))
@@ -231,6 +237,7 @@ object ClusterConfig {
 			networkConfig = PerInstance(networkConfig.toList.toMap),
 			dataRoot = dataRoot,
 			evalTimeout = evalTimeout,
+			grpcRetry = grpcRetry
 		)
 	}
 	

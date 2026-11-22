@@ -12,6 +12,7 @@ import flogger.SyncIOLogging
 import scala.util.Success
 import scala.util.Try
 import cats.effect.SyncIO
+import corama.client.Retry
 
 class ApiController(
 	clusterConfig: ClusterConfig,
@@ -44,13 +45,10 @@ class ApiController(
 		GrpcError.wrap(for {
 			partition <- IO.fromTry(partition)
 			taskId = clusterConfig.taskFor(partition)
-			fetch = for {
-				leader <- clusterClient.requireCurrentLeader(taskId)
-				_ <- log.debug(s"Resolved partition task $taskId ($partition) to leader $leader").to[IO]
-				response <- clusterClient.invokeGrpc(leader)(block)
-			} yield response
-			// result <- Retry(fetch)
-			result <- fetch
+			result <- Retry.followLeadership(clusterConfig.grpcRetry, clusterClient.requireCurrentLeader(taskId)) { leader =>
+				log.debug(s"Resolved partition task $taskId ($partition) to leader $leader").to[IO] *>
+				clusterClient.invokeGrpc(leader)(block)
+			}
 		} yield result)
 	}
 }
