@@ -1,6 +1,6 @@
 package corama.client
 
-import streamdsl.rpc
+import corama.api.rpc
 import io.grpc.Metadata
 import cats.effect.kernel.Resource
 import cats.effect.IO

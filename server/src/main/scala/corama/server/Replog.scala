@@ -7,9 +7,8 @@ import corama.InstanceId
 import fs2.Stream
 import flogger.{Log, SyncIOLogging}
 import cats.effect.SyncIO
+import corama.error.ApiError
 
-class NotLeader(val leader: Option[InstanceId])
-	extends RuntimeException(s"not the leader (hint: ${leader.fold("unknown")(_.id.toString)})")
 
 trait RepLog {
 	// Waits until proposal has been sent, caller must await proposal.committed
@@ -46,7 +45,7 @@ final class InMemoryRepLog(
 	private val taskLeadership = group.leadership(instanceId)
 
 	private def requireLeader: IO[Unit] = taskLeadership.currentLeader.flatMap { leader =>
-		IO.raiseUnless(leader.contains(instanceId))(NotLeader(leader))
+		IO.raiseUnless(leader.contains(instanceId))(ApiError.notLeader(leader))
 	}
 
 	// TODO: reuse OpenBatch handling from ratis backend

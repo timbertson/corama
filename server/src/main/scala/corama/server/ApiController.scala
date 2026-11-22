@@ -3,10 +3,10 @@ package corama.server
 import cats.effect.IO
 import corama.PartitionId
 import io.grpc.Metadata
-import streamdsl.rpc
-import streamdsl.rpc.AppendRequest
-import streamdsl.rpc.QueryRequest
-import streamdsl.rpc.Response
+import corama.api.rpc
+import corama.api.rpc.AppendRequest
+import corama.api.rpc.QueryRequest
+import corama.api.rpc.Response
 import flogger.Log
 import flogger.SyncIOLogging
 import scala.util.Success

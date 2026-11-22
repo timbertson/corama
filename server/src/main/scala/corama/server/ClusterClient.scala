@@ -1,10 +1,10 @@
 package corama.server
-import streamdsl.rpc
+import corama.api.rpc
 import corama.InstanceId
 import cats.effect.IO
 import io.grpc.Metadata
 import cats.effect.Ref
-import streamdsl.rpc.CoramaInstanceFs2Grpc
+import corama.api.rpc.CoramaInstanceFs2Grpc
 
 trait ClusterClient {
 	def invokeGrpc[A](instanceId: InstanceId)(block: rpc.CoramaInstanceFs2Grpc[IO, Metadata] => IO[A]): IO[A]

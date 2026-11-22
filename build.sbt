@@ -15,7 +15,8 @@ val ceVersion = "3.5.4"
 
 val fs2Version = "3.13.0"
 
-val floggerVersion = "1.1.0"
+val floggerVersion = "2.0.0-SNAPSHOT"
+val awry = "net.gfxmonk" %% "awry" % "0.1.0-SNAPSHOT"
 
 val logbackClassic = "ch.qos.logback" % "logback-classic" % "1.5.6"
 
@@ -82,6 +83,7 @@ lazy val client = (project in file("client")).settings(
   name := "corama-client",
   commonSettings,
   libraryDependencies ++= Seq(
+    awry,
     "io.grpc" % "grpc-netty-shaded" % scalapb.compiler.Version.grpcJavaVersion,
     "com.github.cb372" %% "cats-retry" % "4.0.0",
   ),

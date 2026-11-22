@@ -1,6 +1,6 @@
 package corama.server.ratis
 
-import streamdsl.rpc
+import corama.api.rpc
 import corama.server.IOMap
 import corama.*
 import corama.server.*

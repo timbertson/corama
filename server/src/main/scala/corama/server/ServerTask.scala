@@ -2,7 +2,7 @@ package corama.server
 
 import corama.error.Util.*
 import scala.concurrent.duration._
-import streamdsl.rpc
+import corama.api.rpc
 import cats.effect.IO
 import cats.effect.Outcome
 import cats.effect.SyncIO
@@ -30,6 +30,7 @@ import com.google.protobuf.ByteString
 import cats.data.NonEmptyList
 import java.time.Instant
 import cats.effect.Clock
+import corama.error.ApiError
 
 private[server] sealed trait TaskCommand[A]
 private[server] sealed trait TaskOp[A]
@@ -111,7 +112,7 @@ final class ServerTask private[server] (
 	}
 
 	def requireLeader: IO[Unit] = leadership.isLeader.flatMap { isLeader =>
-		IO.raiseUnless(isLeader)(NotLeader(None))
+		IO.raiseUnless(isLeader)(ApiError.notLeader(None))
 	}
 
 	def continue[A, R](cont: Continue): IO[Unit] = {

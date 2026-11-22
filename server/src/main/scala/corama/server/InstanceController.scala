@@ -3,20 +3,20 @@ package corama.server
 import cats.syntax.all._
 import io.grpc.Metadata
 import cats.effect.IO
-import streamdsl.rpc.ContinueRequest
+import corama.api.rpc.ContinueRequest
 import com.google.protobuf.empty.Empty
-import streamdsl.rpc.Response
+import corama.api.rpc.Response
 import corama.Topologies
 import corama.error.Util
-import streamdsl.rpc.AppendRequest
-import streamdsl.rpc.QueryRequest
+import corama.api.rpc.AppendRequest
+import corama.api.rpc.QueryRequest
 import corama.PartitionId
 import corama.AckReturns
 import com.google.protobuf.ByteString
 import corama.TopologyId
 import corama.InstanceId
 import corama.internal.NodeId
-import streamdsl.rpc.NotifyRequest
+import corama.api.rpc.NotifyRequest
 import flogger.Log
 import flogger.SyncIOLogging
 import java.time.Instant
@@ -31,7 +31,7 @@ class InstanceController(
 	requestResolver: RequestResolver,
 	incomingEvalRouter: IncomingEvalRouter,
 	tasks: IOMap[TaskId, ServerTask],
-)(using log: Log[SyncIO]) extends streamdsl.rpc.CoramaInstanceFs2Grpc[IO, Metadata] with SyncIOLogging {
+)(using log: Log[SyncIO]) extends corama.api.rpc.CoramaInstanceFs2Grpc[IO, Metadata] with SyncIOLogging {
 	private def requireLeader(id: TaskId): IO[ServerTask] = tasks.use(id) { serverTask =>
 		serverTask.requireLeader.as(serverTask)
 	}

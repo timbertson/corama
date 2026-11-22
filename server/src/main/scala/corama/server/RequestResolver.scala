@@ -1,7 +1,7 @@
 package corama.server
 
-import streamdsl.rpc.AppendRequest
-import streamdsl.rpc.QueryRequest
+import corama.api.rpc.AppendRequest
+import corama.api.rpc.QueryRequest
 import scala.util.Try
 import corama.Topologies
 import corama.error.Util

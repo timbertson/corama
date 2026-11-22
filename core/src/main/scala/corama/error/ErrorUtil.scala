@@ -6,18 +6,6 @@ import cats.data.NonEmptyList
 import scala.util.Try
 
 object Util {
-	// private [corama] def formatError(e: Throwable) = {
-	// 	formatErrorLines(e).mkString("\n")
-	// }
-
-	// private [ramato] def formatErrorLines(e: Throwable): List[String] = {
-	// 	s"${e.getClass().getName()}: ${Option(e.getMessage).getOrElse("")}" ::
-	// 		e.getStackTrace().map(_.toString()).toList ++
-	// 		Option(e.getCause()).toList.flatMap { cause =>
-	// 			"Caused by:" :: formatErrorLines(cause)
-	// 		}
-	// }
-
 	def err(s: String) = new RuntimeException(s)
 
 	def neverReached: IO[Nothing] =

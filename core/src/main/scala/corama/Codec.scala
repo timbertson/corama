@@ -9,7 +9,7 @@ import com.google.protobuf
 import scala.util.Failure
 import com.google.protobuf.ByteString
 import java.nio.ByteBuffer
-import streamdsl.rpc.Either.Value.Empty
+import corama.api.rpc.Either.Value.Empty
 import scalapb.GeneratedMessageCompanion
 import scalapb.GeneratedMessage
 import corama.error.Util._
@@ -62,19 +62,19 @@ object Codec {
 
 	implicit def forEither[L, R](implicit cl: Codec[L], cr: Codec[R]): Codec[Either[L, R]] = new Codec[Either[L, R]] {
 		override def decode(bytes: Bytes) = {
-			Try(streamdsl.rpc.Either.parseFrom(bytes)).flatMap { parsed =>
+			Try(corama.api.rpc.Either.parseFrom(bytes)).flatMap { parsed =>
 				parsed.value match {
 					case Empty => Failure(err("Either is empty"))
-					case streamdsl.rpc.Either.Value.Left(l) => cl.decode(l.toByteArray()).map(Left.apply)
-					case streamdsl.rpc.Either.Value.Right(r) => cr.decode(r.toByteArray()).map(Right.apply)
+					case corama.api.rpc.Either.Value.Left(l) => cl.decode(l.toByteArray()).map(Left.apply)
+					case corama.api.rpc.Either.Value.Right(r) => cr.decode(r.toByteArray()).map(Right.apply)
 				}
 			}
 		}
 		
 		override def encode(v: Either[L, R]): Bytes = {
 			val bytestr = v match {
-				case Left(l) => streamdsl.rpc.Either(streamdsl.rpc.Either.Value.Left(ByteString.copyFrom(cl.encode(l))))
-				case Right(r) => streamdsl.rpc.Either(streamdsl.rpc.Either.Value.Right(ByteString.copyFrom(cr.encode(r))))
+				case Left(l) => corama.api.rpc.Either(corama.api.rpc.Either.Value.Left(ByteString.copyFrom(cl.encode(l))))
+				case Right(r) => corama.api.rpc.Either(corama.api.rpc.Either.Value.Right(ByteString.copyFrom(cr.encode(r))))
 			}
 			bytestr.toByteArray
 		}
@@ -120,10 +120,10 @@ object Codec {
 
 	implicit def forList[A](implicit c: Codec[A]): Codec[List[A]] = new Codec {
 		def decode(bytes: Bytes) =
-			Try(streamdsl.rpc.RepeatedBytes.parseFrom(bytes)).flatMap(_.value.toList.traverse(b => c.decode(b.toByteArray())))
+			Try(corama.api.rpc.RepeatedBytes.parseFrom(bytes)).flatMap(_.value.toList.traverse(b => c.decode(b.toByteArray())))
 
 		def encode(a: List[A]): Bytes =
-			streamdsl.rpc.RepeatedBytes.of(a.map(i => ByteString.copyFrom(c.encode(i)))).toByteArray
+			corama.api.rpc.RepeatedBytes.of(a.map(i => ByteString.copyFrom(c.encode(i)))).toByteArray
 	}
 
 	// TODO array is used for internal RPC, make sure it's not doing unnecessary conversions

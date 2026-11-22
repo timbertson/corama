@@ -7,7 +7,7 @@ import cats.effect.IO
 import com.google.protobuf.ByteString
 import io.grpc.Metadata
 import corama.QueryTopology
-import streamdsl.rpc
+import corama.api.rpc
 import corama.error.Util
 import corama.Topologies
 import corama.AckReturns

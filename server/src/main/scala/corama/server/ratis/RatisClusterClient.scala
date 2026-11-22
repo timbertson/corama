@@ -1,7 +1,7 @@
 package corama.server.ratis
 
 import corama.server.ClusterClient
-import streamdsl.rpc
+import corama.api.rpc
 import corama.server.IOMap
 import cats.syntax.all.*
 import cats.effect.IO

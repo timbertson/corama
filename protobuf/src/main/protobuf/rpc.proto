@@ -1,5 +1,5 @@
 syntax = "proto3";
-package streamdsl;
+package corama.api;
 
 import "google/protobuf/wrappers.proto";
 import "google/protobuf/empty.proto";
@@ -48,10 +48,6 @@ message NotifyRequest {
 
 message Response {
 	google.protobuf.BytesValue value = 1;
-}
-
-message ErrorDetail {
-	// to be used via https://google.aip.dev/193#error_model
 }
 
 message Ack {
@@ -112,4 +108,17 @@ message EnvItem {
 message EvalOrigin {
 	string instanceId = 1;
 	int64 evalId = 2;
+}
+
+message NotLeader {
+	google.protobuf.StringValue leader = 1; // may be None
+}
+
+// Error details that are meaningful to clients
+// used via https://google.aip.dev/193#error_model
+message ErrorDetail {
+	oneof detail {
+		google.protobuf.Empty unknown = 1;
+		NotLeader not_leader = 2;
+	}
 }

@@ -1,6 +1,6 @@
 package corama.server
 
-import streamdsl.rpc
+import corama.api.rpc
 import scala.collection.mutable
 import cats.syntax.all.*
 import corama.*

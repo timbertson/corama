@@ -8,6 +8,7 @@ import flogger.Log
 import fs2.Stream
 import org.apache.ratis.protocol.exceptions.NotLeaderException
 import cats.effect.SyncIO
+import corama.error.ApiError
 
 final class RatisRepLog(
 	proposer: LocalProposer,
@@ -20,8 +21,8 @@ final class RatisRepLog(
 					proposer.propose(ServerCodecs.replicationUpdate.encode(update).array)
 				}
 			}.map(reply => LogIndex(reply.getLogIndex))
-			// TODO: leader hint
-			.adaptError { case e: NotLeaderException => NotLeader(None) }
+				// TODO: leader hint
+				.adaptError { case e: NotLeaderException => ApiError.notLeader(None) }
 			)
 		}
 	}
