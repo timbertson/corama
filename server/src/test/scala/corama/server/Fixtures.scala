@@ -4,6 +4,7 @@ import scala.concurrent.duration.*
 import corama.InstanceId
 import cats.data.NonEmptyList
 import org.scalacheck.Gen
+import corama.Bytes
 
 object Fixtures {
 	val taskId = TaskId(1)
@@ -38,4 +39,7 @@ object Fixtures {
 	val clusterConfig: ClusterConfig = genClusterConfig().sample.get
 	val maxClusterSize = 50
 	val genClusterSize = Gen.choose(1, maxClusterSize)
+	
+	def genBytes: Gen[Bytes] = Gen.listOfN(4, Gen.asciiPrintableChar.map(_.toByte)).map(_.toArray)
+	def genBytesValue: Gen[Bytes.Value] = genBytes.map(Bytes.Value.apply)
 }

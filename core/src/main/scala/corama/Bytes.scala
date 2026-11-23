@@ -22,6 +22,8 @@ object Bytes {
 		}
 		implicit val ordering: Ordering[Value] = order.toOrdering
 
+		implicit val eq: Eq[Value] = Eq.fromUniversalEquals
+
 		def apply(raw: Bytes) = new Value(raw)
 	}
 

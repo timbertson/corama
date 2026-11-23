@@ -89,8 +89,6 @@ object TestUtil extends SyncIOLogging {
 
 	class RunSyncFn(seed: String) extends Expectations.Helpers {
 		def apply(io: Log[SyncIO] ?=> IO[Expectations])(using baseLog: Log[SyncIO]): Expectations = {
-			import cats.effect.unsafe.implicits.global
-
 			val ref = new LogBuffer(baseLog)
 			given log: Log[SyncIO] = new LogBuffer.LogWrapper(ref, baseLog)
 			val fullTask: IO[Expectations] = {
@@ -109,7 +107,8 @@ object TestUtil extends SyncIOLogging {
 				autoYieldThreshold = 2, // must be >1
 			)
 			try {
-				TestControl.executeEmbed(fullTask, seed = Some(seed), config = runtimeConfig).unsafeRunSync()
+				val runtime = cats.effect.unsafe.implicits.global
+				TestControl.executeEmbed(fullTask, seed = Some(seed), config = runtimeConfig).unsafeRunSync()(using runtime)
 			} catch {
 				case e => {
 					ref.flush.unsafeRunSync()

@@ -12,16 +12,8 @@ import flogger.api.Level
 import cats.effect.SyncIO
 import retry.HandlerDecision
 import retry.RetryDetails
-import corama.error.ApiError
 import corama.error.ErrorTag
-import corama.error.ErrorTag.NotLeader
-import corama.error.ErrorTag.NotFound
-import corama.error.ErrorTag.Timeout
-import corama.error.ErrorTag.Unknown
 import corama.InstanceId
-import flogger.SyncIOLog
-import flogger.SyncLogging
-import flogger.IOLogging
 import cats.effect.Ref
 
 case class RetryConfig(
@@ -43,7 +35,7 @@ object Retry extends SyncIOLogging {
 
 		override def apply(t: Throwable, details: RetryDetails): IO[HandlerDecision[IO[A]]] = {
 			ErrorTag.extract(t) match {
-				case NotLeader(Some(newLeader)) =>
+				case ErrorTag.NotLeader(Some(newLeader)) =>
 					attemptedLeaders.modify { set =>
 						if (set.contains_(newLeader)) {
 							(set, false)
@@ -60,7 +52,7 @@ object Retry extends SyncIOLogging {
 					}
 				
 				// TODO add other nonretriable codes
-				case NotFound | NotLeader(None) => IO.pure(HandlerDecision.Stop)
+				case ErrorTag.NotFound | ErrorTag.NotLeader(None) => IO.pure(HandlerDecision.Stop)
 
 				case _ => {
 					log.isEnabledFor(Level.Debug).flatMap {

@@ -35,7 +35,6 @@ val commonSettings = Seq(
         "net.gfxmonk" %% "flogger-weaver" % floggerVersion,
         logbackClassic,
         "net.gfxmonk" %% "auditspec" % "0.3.1",
-        // "org.scalacheck" %% "scalacheck" % "1.18.0",
       )
     ).map(_ % Test)
   )
