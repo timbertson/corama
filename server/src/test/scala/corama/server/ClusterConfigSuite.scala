@@ -38,7 +38,7 @@ object ClusterConfigSuite extends SimpleIOSuite with Checkers {
 	
 	test("every group has at least one instance") {
 		forall.withConfig(checkConfig
-		)(genClusterConfig(numInstances = Gen.choose(1, maxClusterSize), tasksFromInstances = n => Gen.choose(n - 2, maxClusterSize))) { config =>
+		)(genClusterConfig(numInstances = Gen.choose(1, maxClusterSize), tasksFromInstances = n => Gen.choose(math.max(1, n - 2), maxClusterSize))) { config =>
 			forEach(config.tasks) { task =>
 				val instanceIds = config.groupInstances(task).get.map(_.id)
 				expect(clue(instanceIds).toList.toSet.size >= 1)

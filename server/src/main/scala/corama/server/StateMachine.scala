@@ -14,7 +14,6 @@ import java.util.concurrent.CompletableFuture
 import scala.util.{Failure, Success}
 import cats.effect.SyncIO
 import corama.PartitionId
-import corama.SelectOptions.Raw
 import fs2.concurrent.SignallingRef
 import cats.effect.IO
 import cats.effect.unsafe.IORuntime
@@ -127,10 +126,5 @@ object StateMachine {
 		(depotWrites ++ pstateWrites).toVector :+ meta
 	}
 
-	def view(sm: StateMachine): PStateView = new PStateView {
-
-		override def get(key: PStateKey): SyncIO[Option[Bytes]] = sm.rocks.get(key.raw.raw)
-
-		override def select(key: PStateKey, options: Raw): SyncIO[Vector[Bytes]] = ???
-	}
+	def view(sm: StateMachine): PStateView = new PersistentDbView(sm.rocks)
 }

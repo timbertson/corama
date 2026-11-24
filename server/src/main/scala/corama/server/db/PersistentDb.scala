@@ -67,6 +67,23 @@ final class RocksDb private (val client: rocksdb.RocksDB) {
 
 	def close: SyncIO[Unit] = SyncIO(client.close())
 
+	def scanFrom(start: Bytes): Stream[SyncIO, (Bytes, Bytes)] =
+		Stream.resource(Resource.fromAutoCloseable(SyncIO(client.newIterator()))).flatMap { it =>
+			Stream.exec(SyncIO(it.seek(start))) ++
+				Stream.unfoldEval(it) { it =>
+					SyncIO {
+						if (it.isValid) {
+							val kv = (it.key(), it.value())
+							it.next()
+							Some((kv, it))
+						} else {
+							it.status() // throws on iterator error
+							None
+						}
+					}
+				}
+		}
+
 	def iteratorR = Resource.fromAutoCloseable(IO.delay(client.newIterator()))
 	
 	def scanFromPrefix(it: RocksIterator, prefix: Bytes, startKey: Bytes): Stream[IO, (Bytes, Bytes)] = {

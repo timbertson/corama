@@ -5,9 +5,21 @@ import cats.Eq
 import cats.kernel.Order
 import scala.reflect.ClassTag
 import scala.util.Try
+import corama.internal.HexString
+import cats.Show
 
 type Bytes = Array[Byte]
 object Bytes {
+	implicit val order: Order[Bytes] = new Order {
+		override def compare(a: Bytes, b: Bytes): Int = Arrays.compare(a, b)
+	}
+
+	implicit val ordering: Ordering[Bytes] = order.toOrdering
+
+	def eq(a: Bytes, b: Bytes) = Arrays.equals(a, b)
+
+	implicit val eqInstance: Eq[Bytes] = Eq.instance(eq)
+
 	// A wrapper type with proper equality / hashcode
 	class Value(val raw: Array[Byte]) extends Serializable {
 		override def equals(obj: Any): Boolean = obj match {
@@ -16,13 +28,15 @@ object Bytes {
 		}
 		override def hashCode(): Int = Arrays.hashCode(raw)
 	}
+	
 	object Value {
-		implicit val order: Order[Value] = new Order {
-			override def compare(a: Value, b: Value): Int = Arrays.compare(a.raw, b.raw)
-		}
+		implicit val order: Order[Value] = Order.by(_.raw)
+
 		implicit val ordering: Ordering[Value] = order.toOrdering
 
-		implicit val eq: Eq[Value] = Eq.fromUniversalEquals
+		implicit val eq: Eq[Value] = Eq.by(_.raw)
+
+		implicit val show: Show[Value] = Show.show(v => HexString.slowDebug(v.raw))
 
 		def apply(raw: Bytes) = new Value(raw)
 	}
@@ -30,16 +44,6 @@ object Bytes {
 	private [corama] val NULL_BYTE = 0.byteValue()
 
 	private [corama] val MAX_BYTE = ~NULL_BYTE
-	
-	def eq(a: Bytes, b: Bytes) = Arrays.equals(a, b)
-
-	implicit val eqInstance: Eq[Bytes] = Eq.instance(eq)
-
-	implicit val orderInstance: Order[Bytes] = Order.from { (a,b) =>
-		Arrays.compare(a, b)
-	}
-
-	implicit val orderingInstance: Ordering[Bytes] = Order.catsKernelOrderingForOrder[Bytes](orderInstance)
 	
 	def empty: Bytes = Array.empty
 }

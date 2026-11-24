@@ -66,7 +66,15 @@ class PersistentDbView(db: RocksDb) extends PStateView {
 		db.get(key.raw.raw)
 	}
 
-	override def select(key: PStateKey, options: SelectOptions.Raw) = ???
+	// rocks keys are full keys; bound the scan to the prefix range and strip
+	// the prefix off each key
+	override def scanFrom(prefix: PStateKey, start: Option[Bytes]): Stream[SyncIO, Bytes.Value] = {
+		val prefixRaw = prefix.raw.raw
+		val startKey = start.fold(prefixRaw)(suffix => prefixRaw ++ suffix)
+		db.scanFrom(startKey)
+			.takeWhile { case (k, _) => k.startsWith(prefixRaw) }
+			.map { case (k, _) => Bytes.Value(k.drop(prefixRaw.length)) }
+	}
 }
 
 /** Executes actions for one task's raft group. See `background`

@@ -9,6 +9,7 @@ import flogger.Log
 import cats.effect.SyncIO
 import flogger.weavercompat.*
 import corama.Bytes
+import corama.SelectOptions
 import java.time.Instant
 import weaver.Expectations
 
@@ -19,6 +20,18 @@ object StorageSuite extends SimpleIOSuite with Checkers {
 	
 	case class Expected private(state: Map[PStateKey, Bytes], keys: Set[PStateKey]) {
 		val raw: Map[Bytes.Value, Bytes] = state.map { (k,v) => (k.raw, v) }.toMap
+
+		// scan prefixes: the prefixes keys were generated from (all but the trailing
+		// elemLen element bytes), plus every key itself as a degenerate single-element scan
+		val scanPrefixes: Set[Bytes.Value] =
+			keys.map(k => Bytes.Value(k.raw.raw.dropRight(StorageUtil.elemLen))) ++ keys.map(_.raw)
+
+		// suffixes of keys under `prefix`, in byte order - the expected result of view.select
+		def scanFrom(prefix: Bytes.Value): Vector[Bytes.Value] =
+			raw.keys.toVector
+				.filter(k => k.raw.startsWith(prefix.raw))
+				.sorted
+				.map(k => Bytes.Value(k.raw.drop(prefix.raw.length)))
 	}
 
 	object Expected {
@@ -95,10 +108,33 @@ object StorageSuite extends SimpleIOSuite with Checkers {
 	}
 	
 	private def assertEquivalent(expected: Expected, view: PStateView): SyncIO[Expectations] = {
-		// TODO: check range scanning equivalence
 		implicit val beq = Bytes.eqInstance
-		expected.keys.toList.foldMapA { key =>
+		val pointChecks: SyncIO[Expectations] = expected.keys.toList.foldMapA { key =>
 			view.get(key).map { viewVal => expect(clue(viewVal) === clue(expected.state.get(clue(key)))) }
 		}
+		val scanChecks: SyncIO[Expectations] = expected.scanPrefixes.toList.foldMapA { prefix =>
+			val expectedScan = expected.scanFrom(prefix)
+			for {
+				fullScan <- view.select(PStateKey(prefix), SelectOptions.Raw(None, None)).map(_.map(Bytes.Value.apply))
+				paginatedScans <- List(1, 3, 1000).traverse { pageSize =>
+					scanPaginated(view, prefix, pageSize)
+				}
+			} yield {
+				(fullScan :: paginatedScans).foldMap { scan =>
+					expect(clue(scan) == clue(expectedScan))
+				}
+			}
+		}
+		(pointChecks, scanChecks).mapN(_ and _)
+	}
+
+	// paginating through a prefix with `after` + maxItems must yield the full set of prefixed items, for any page size.
+	private def scanPaginated(view: PStateView, prefix: Bytes.Value, pageSize: Int): SyncIO[Vector[Bytes.Value]] = {
+		def loop(after: Option[Bytes], acc: Vector[Bytes.Value]): SyncIO[Vector[Bytes.Value]] =
+			view.select(PStateKey(prefix), SelectOptions.Raw(after, Some(pageSize))).flatMap { chunk =>
+				if (chunk.isEmpty) SyncIO.pure(acc)
+				else loop(Some(chunk.last), acc ++ chunk.map(Bytes.Value.apply))
+			}
+		loop(None, Vector.empty)
 	}
 }

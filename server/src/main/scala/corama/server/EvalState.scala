@@ -13,6 +13,7 @@ import com.google.protobuf.ByteString
 import cats.data.NonEmptyList
 import java.time.Instant
 import corama.error.Util.asAnyF
+import fs2.Stream
 
 // A mutable snapshot collecting updates (and serving a view), used for a single eval batch
 // Unsafe (mutation), must not be accessed concurrently
@@ -35,9 +36,8 @@ final class EvalState(base: PStateView, val pendingAck: Option[ServerTask.Pendin
 	override def get(key: PStateKey) =
 		pstateUpdates.get(key).fold(base.get(key))(SyncIO.pure)
 
-	override def select(key: PStateKey, opts: SelectOptions.Raw): SyncIO[Vector[Bytes]] = SyncIO {
-		???
-	}
+	override def scanFrom(prefix: PStateKey, start: Option[Bytes]): Stream[SyncIO, Bytes.Value] =
+		PStateView.scanOverlaid(base, pstateUpdates.toMap)(prefix, start)
 
 	def toUpdate: ReplicationUpdate = ReplicationUpdate(
 		depotAppends = depotAppends.toList.map { (id, partitioned) =>
