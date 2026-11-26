@@ -202,7 +202,7 @@ final class ServerTask private[server] (
 					} yield (evalState, result)
 					handleEval(eval)
 
-				case Query(q, partition, decoded) =>
+				case Query(q, partition, encoded) =>
 					val topology = q.topology
 					val eval: SyncIO[(EvalState, Either[EvalFailure, Unit])] = for {
 						deadline <- createDeadline
@@ -223,7 +223,7 @@ final class ServerTask private[server] (
 							partition,
 							evalState,
 							topology,
-							NonEmptyList.one(Env(Map(topology.input.vid -> decoded)))
+							NonEmptyList.one(Env(Map(topology.input.vid -> encoded.value)))
 						))
 					} yield (evalState, result)
 					handleEval(eval)

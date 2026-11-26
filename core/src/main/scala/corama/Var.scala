@@ -126,7 +126,10 @@ final class Var[A] private[corama] (private[corama] val vid: VarId, val tag: Tag
 	def explode[B](implicit pos: SourcePos, tag: Tag[B], codec: Codec[B], ev: A <:< Seq[B]): Flow[B, Any] = explodeBy(identity)
 
 	def explodeBy[B](f: A => Seq[B])(implicit pos: SourcePos, tag: Tag[B], codec: Codec[B]): Flow[B, Any] = Flow.ExplodeOp(tag, codec, pos, List(this.asAnyF), {
-		case List(a) => f(a.asInstanceOf[A])
+		case List(a) => {
+			println(s"exploding: ${a}")
+			f(a.asInstanceOf[A])
+		}
 		case other => impossible(s"explode with ${other.length}")
 	})
 

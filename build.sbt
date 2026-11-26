@@ -78,6 +78,14 @@ lazy val server = (project in file("server")).settings(
   },
 ).dependsOn(core, pb, client)
 
+lazy val it = (project in file("integration")).settings(
+  name := "corama-integration-tests",
+  commonSettings,
+).dependsOn(
+  server % "compile->compile;test->test",
+)
+
+
 lazy val client = (project in file("client")).settings(
   name := "corama-client",
   commonSettings,
@@ -109,4 +117,7 @@ lazy val example = (project in file("example")).settings(
 
 lazy val root = (project in file(".")).settings(
   name := "root",
+  addCommandAlias("itTest", "it/test"),
+  addCommandAlias("itTestOnly", "it/testOnly"),
+  addCommandAlias("compileAll", "; compile; Test/compile; it/Test/compile"),
 ).aggregate(core, server, rama, example)

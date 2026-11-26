@@ -12,6 +12,8 @@ import corama.Bytes
 import corama.SelectOptions
 import java.time.Instant
 import weaver.Expectations
+import corama.server.db.RocksDb
+import cats.arrow.FunctionK
 
 object StorageSuite extends SimpleIOSuite with Checkers {
 	import Fixtures.*
@@ -44,7 +46,7 @@ object StorageSuite extends SimpleIOSuite with Checkers {
 		}
 	}
 	
-	loggedTest("updates apply in sequence") { implicit log =>
+	loggedTest("in memory consistency") { implicit log =>
 		forall(Gen.zip(RunSync.gen, genUpdates)) { (runSync, updates) =>
 			runSync({
 				for {
@@ -53,6 +55,27 @@ object StorageSuite extends SimpleIOSuite with Checkers {
 					kvs <- view.ref.get
 				} yield expect(kvs == Expected(updates).raw)
 			}.to[IO])
+		}
+	}
+	
+	private val liftIO = new FunctionK[SyncIO, IO] {
+		override def apply[A](fa: SyncIO[A]): IO[A] = fa.to[IO]
+	}
+
+	loggedTest("rocksdb consistency") { implicit log =>
+		forall.withConfig(
+			checkConfig.withMinimumSuccessful(5) // real disk; don't need to overdo it
+		)(Gen.zip(RunSync.gen, genUpdates)) { (runSync, updates) =>
+			runSync(
+				ClusterConfig.tempDir("dbtest").flatMap(tmp => RocksDb(tmp).mapK(liftIO)).use { db =>
+					val view = PersistentDbView(db)
+					val writes = StateMachine.applyWrites(ReplicationUpdate(Nil, updates.toArray), index = 5L)
+					for {
+						_ <- db.write(writes).to[IO]
+						expectations <- assertEquivalent(Expected(updates), view).to[IO]
+					} yield expectations
+				}
+			.to[IO])
 		}
 	}
 

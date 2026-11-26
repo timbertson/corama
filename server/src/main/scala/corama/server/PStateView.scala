@@ -59,11 +59,11 @@ trait PStateView {
 	// low-level function used by `select`. Start may be inclusive for convenience; select skips it
 	def scanFrom(prefix: PStateKey, startAfterSuffix: Option[Bytes]): Stream[SyncIO, Bytes.Value]
 
-	def select(key: PStateKey, options: SelectOptions.Raw): SyncIO[Vector[Bytes]] =
+	def select(key: PStateKey, options: SelectOptions.Raw): SyncIO[List[Bytes]] =
 		scanFrom(key, options.after)
 			.dropWhile(suffix => options.after.exists(after => Bytes.eq(after, suffix.raw)))
 			.take(options.maxItems.getOrElse(Int.MaxValue))
-			.compile.toVector
+			.compile.toList
 			.map(_.map(_.raw))
 }
 

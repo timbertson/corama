@@ -18,9 +18,11 @@ object Evaluation {
 	type LS = List[String]
 	type LI = List[Int]
 	type Ctx = StreamContext[List[String]]
-	type Fl[A] = Flow[List[A], Ctx]
-	type FS = Flow[List[String], Ctx]
-	type FI = Flow[List[Int], Ctx]
+	type QCtx = QueryContext
+
+	type Fl[A] = Flow[List[A], Any]
+	type FS = Flow[List[String], Any]
+	type FI = Flow[List[Int], Any]
 
 	trait Generics[T] {
 		val tag: Tag[T]
@@ -128,7 +130,7 @@ object Evaluation {
 			}
 		}
 
-		def extendExec(fn: Var[List[A]] => Flow[Unit, StreamContext[List[String]]]): Gen[State[A]] = {
+		def extendExec(fn: Var[List[A]] => Flow[Unit, Any]): Gen[State[A]] = {
 			genVar.map { source =>
 				val newFlow = flow.flatMap { flowVar =>
 					val input = source.map(_.get).getOrElse(flowVar)
@@ -244,7 +246,12 @@ object Evaluation {
 		}
 	}
 
-	case class TopologyCtx(topologies: Topologies, depot: Depot[LS], streamTopologies: NonEmptyList[StreamTopology[LS, LS]]) {
+	case class TopologyCtx(
+		topologies: Topologies,
+		depot: Depot[LS],
+		streamTopologies: NonEmptyList[StreamTopology[LS, LS]],
+		queryTopology: QueryTopology[LS, LS],
+	) {
 		override def toString(): String = s"TopologyCtx(\n${PrettyPrint.format(topologies)}\n)"
 	}
 
@@ -260,17 +267,21 @@ object Evaluation {
 
 			for {
 				numFlows <- Gen.choose(1, 4)
-				flows <- Gen.listOfN(numFlows, genFlow(Flow.of(inputVar)))
+				flows <- Gen.listOfN(numFlows, genFlow(Flow.of(inputVar))).map(NonEmptyList.fromListUnsafe)
 			} yield {
 				val t = Topologies()
 				val depot = t.depot[LS]("inputs")
-				val streamTopologies = NonEmptyList.fromListUnsafe(flows).map { flow =>
+				val queryTopology = t.query("query1", agg) { (input: Var[LS]) =>
+					assert(input == inputVar)
+					flows.head
+				}
+				val streamTopologies = flows.map { flow =>
 					t.stream(depot, agg) { input =>
 						assert(input == inputVar)
 						flow
 					}
 				}
-				TopologyCtx(t, depot, streamTopologies)
+				TopologyCtx(t, depot, streamTopologies, queryTopology)
 			}
 		}
 	}

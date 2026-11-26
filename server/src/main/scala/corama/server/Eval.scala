@@ -205,7 +205,7 @@ class Eval(
 												.map(after.vid.codec.encode)
 										}
 										val rawOpts = SelectOptions.Raw(after, options.maxItems)
-										evalState.select(key, rawOpts).map { result =>
+										evalState.select(key, rawOpts).map { (result: List[Bytes]) =>
 											env.updated(out, result.map(path.codec.decodeEx))
 										}
 									}
