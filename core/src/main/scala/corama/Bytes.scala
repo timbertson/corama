@@ -49,7 +49,9 @@ object Bytes {
 }
 
 // Carry a value along with its bytes
-class Encoded[A](val value: A, val bytes: Bytes)
+class Encoded[A](val value: A, val bytes: Bytes) {
+	override def toString(): String = s"Encoded($value,[${bytes.length}b])"
+}
 object Encoded {
 	def apply[A](value: A)(using codec: Codec[A]) = new Encoded(value, codec.encode(value))
 

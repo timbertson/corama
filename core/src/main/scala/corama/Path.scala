@@ -30,7 +30,7 @@ object Path {
 
 object CompiledPath {
 	sealed trait Component
-	case class Literal(inner: Encoded[Any]) extends Component
+	case class Literal(encoded: Encoded[Any]) extends Component
 	case class Variable(id: VarId) extends Component
 	
 	// strip down to minimum information needed for serialization,
@@ -41,7 +41,7 @@ object CompiledPath {
 	def from(path: Path, terminalTag: LightTypeTag, codec: AnyCodec): CompiledPath = {
 		CompiledPath(path.raw.map { part =>
 			part.value match {
-				case lit: Var.Literal[?] => Literal(lit.value.asAnyF)
+				case lit: Var.Literal[?] => Literal(lit.encoded.asAnyF)
 				case v: Var[?] => Variable(v.vid)
 			}
 		}, terminalTag, codec)
@@ -51,7 +51,7 @@ object CompiledPath {
 private [corama] case class CompiledPath(path: NonEmptyList[CompiledPath.Component], terminalTag: LightTypeTag, codec: AnyCodec) {
 	import CompiledPath._
 	def ins: List[VarId] = path.toList.mapFilter {
-		case Literal(inner) => None
+		case Literal(encoded) => None
 		case Variable(id) => Some(id)
 	}
 

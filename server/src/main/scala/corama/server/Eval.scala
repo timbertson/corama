@@ -197,7 +197,7 @@ class Eval(
 									}
 
 									case PStateOp.Select(out, options) => {
-										val key = PStateKey(partitionId, ps, path, env)
+										val key = PStateKey.forSet(partitionId, ps, path, env)
 
 										val after = options.after.flatMap { after =>
 											env.getOrThrow(after.vid)

@@ -126,10 +126,7 @@ final class Var[A] private[corama] (private[corama] val vid: VarId, val tag: Tag
 	def explode[B](implicit pos: SourcePos, tag: Tag[B], codec: Codec[B], ev: A <:< Seq[B]): Flow[B, Any] = explodeBy(identity)
 
 	def explodeBy[B](f: A => Seq[B])(implicit pos: SourcePos, tag: Tag[B], codec: Codec[B]): Flow[B, Any] = Flow.ExplodeOp(tag, codec, pos, List(this.asAnyF), {
-		case List(a) => {
-			println(s"exploding: ${a}")
-			f(a.asInstanceOf[A])
-		}
+		case List(a) => f(a.asInstanceOf[A])
 		case other => impossible(s"explode with ${other.length}")
 	})
 
@@ -146,7 +143,7 @@ final class Var[A] private[corama] (private[corama] val vid: VarId, val tag: Tag
 private def impossible(reason: String) = throw new IllegalStateException(reason)
 
 object Var {
-	case class Literal[A](value: Encoded[A], tag: Tag[A]) extends MaybeVar[A]
+	case class Literal[A](encoded: Encoded[A], tag: Tag[A]) extends MaybeVar[A]
 
 	// Virtual vars have a unique id < 0 and are never given a Rama name
 	val unit: Var[Unit] = new Var[Unit](

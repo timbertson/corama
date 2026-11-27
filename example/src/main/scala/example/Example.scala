@@ -188,7 +188,7 @@ object Example extends IOApp with SyncIOLogging {
 							assert(result.map(_.id).toSet === Set(2L), s"old owner: ${result}")
 						}
 						_ <- client.query(fullTicketsQuery, 1L).map { result =>
-							assert(result == Some(FullTicket(tickets(0), Some(222L))), s"ticket: ${result}")
+							assert(result == List(FullTicket(tickets(0), Some(222L))), s"ticket: ${result}")
 						}
 
 						// Reassigning to the same owner must not remove the ticket.

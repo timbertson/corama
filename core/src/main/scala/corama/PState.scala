@@ -100,14 +100,14 @@ final case class PState(id: PStateId, schema: Schema) {
 						_ <- checkType(path.head, Schema.string)
 						// reject dynamic path components for fixed schemas
 						key <- path.head.value match {
-							case lit: Var.Literal[?] => Right(lit.value.asInstanceOf[String])
+							case lit: Var.Literal[?] => Right(lit.encoded.value.asInstanceOf[String])
 							case _: Var[?] => Left(s"Path component within a FixedKeySchema must be a literal: ${path}")
 						}
 						valueSchema <- shape.get(key).toRight(s"${path.head} not found in fixed keys: ${shape.keys}")
 						result <- continue(valueSchema)
 					} yield result
 
-				case _: LeafSchema[?] => Left(s"Path attempted to enter leaf schema: ${path}")
+				case leaf: LeafSchema[?] => Left(s"Path ($path) attempted to enter leaf schema: ${leaf}")
 			}
 		}
 		zip(rootPath.raw, rootSchema)

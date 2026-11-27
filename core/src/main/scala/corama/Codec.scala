@@ -29,6 +29,8 @@ trait Codec[A] {
 type AnyCodec = Codec[Any]
 
 object Codec {
+	private val zeroByte: Byte = 0
+
 	def apply[A](implicit codec: Codec[A]) = codec
 
 	def via[A, B](to: A => B)(from: B => A)(using codec: Codec[B]): Codec[A] = new Codec[A] {
@@ -136,13 +138,17 @@ object Codec {
 		via[Map[K,V], List[(K, V)]](_.toList)(_.toMap)
 
 	implicit def forOption[A](implicit c: Codec[A]): Codec[Option[A]] = new Codec[Option[A]] {
-		// TODO: this fails on Option[Unit] or other zero-length type
-		def encode(a: Option[A]) = a.fold(Array.empty[Byte])(c.encode)
+		def encode(a: Option[A]) = a.fold(Array.empty[Byte])(a => Array(zeroByte).appendedAll(c.encode(a)))
 		def decode(bytes: Bytes) = {
 			if (bytes == null || bytes.isEmpty) {
 				Success(None)
 			} else {
-				c.decode(bytes).map(Some.apply)
+				val firstByte = bytes.head
+				if (firstByte === zeroByte) {
+					c.decode(bytes.drop(1)).map(Some.apply)
+				} else {
+					Failure(err(s"Expected null byte; got ${firstByte}"))
+				}
 			}
 		}
 	}

@@ -20,7 +20,7 @@ object Agg {
 	def apply[A: Codec](zero: A, combine: (A, A) => A): Agg[A] = new Agg(zero, combine)
 
 	// Collect any monoid
-	def collect[A, M[_]](using app: Applicative[M], m: Monoid[M[A]], codec: Codec[M[A]]): Agg[M[A]] = {
+	def collect[M[_], A](using app: Applicative[M], m: Monoid[M[A]], codec: Codec[M[A]]): Agg[M[A]] = {
 		new Agg[M[A]](m.empty, m.combine)
 	}
 

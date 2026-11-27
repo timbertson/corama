@@ -193,7 +193,7 @@ private[corama] object Node {
 
 			case s: Flow.Select[v] =>
 				val out = t.define[List[v]](s.lens.schema.listTag, Codec.forList(s.lens.schema.v.codec), Var.internal, "select")
-				val path = CompiledPath.from(s.lens.path, s.lens.schema.itemTag.tag, Codec.notImplemented)
+				val path = CompiledPath.from(s.lens.path, s.lens.schema.itemTag.tag, s.lens.schema.v.codec.asAnyF)
 				(List(n(Node.PStateNode(s.lens.pstate.id, path, PStateOp.Select(out.vid, s.options)))), out.asInstanceOf[Var[A]])
 
 			case Flow.LocalAppend(depot, value) =>

@@ -27,6 +27,12 @@ object PStateKey {
 		PStateKey(Bytes.Value(bs.toByteArray))
 	}
 
+	// prefix key for scanning a set's elements (no element suffix)
+	def forSet(partition: PartitionId, pstate: PStateId, path: CompiledPath, env: Env): PStateKey = {
+		val bs = build(Keyspace.PStateSet, partition, pstate, path, env)
+		PStateKey(Bytes.Value(bs.toByteArray()))
+	}
+
 	def apply(partition: PartitionId, pstate: PStateId, path: CompiledPath, env: Env): PStateKey = {
 		val bs = build(Keyspace.PStateKv, partition, pstate, path, env)
 		PStateKey(Bytes.Value(bs.toByteArray()))
