@@ -19,7 +19,7 @@ import java.io.File
 import scala.concurrent.blocking
 import scala.jdk.CollectionConverters.*
 import flogger.Log
-import flogger.SyncIOLogging
+import flogger.IOLogging
 import corama.server.ClusterConfig
 import java.net.InetSocketAddress
 import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder
@@ -34,7 +34,7 @@ trait Server {
 
 class RatisServer(val instanceId: InstanceId, val server: RaftServer, val client: RatisClusterClient) extends Server
 
-object Server extends SyncIOLogging {
+object Server extends IOLogging {
 	private [corama] def apply(config: ClusterConfig, topologies: Topologies, instance: ClusterInstance, clusterClient: RatisClusterClient)(using log: Log[SyncIO]):
 		ActiveResource[IO, Server] =
 	{

@@ -18,7 +18,7 @@ import corama.InstanceId
 import corama.internal.NodeId
 import corama.api.rpc.NotifyRequest
 import flogger.Log
-import flogger.SyncIOLogging
+import flogger.IOLogging
 import java.time.Instant
 import corama.error.Util.asAnyF
 import scala.util.Failure
@@ -31,7 +31,7 @@ class InstanceController(
 	requestResolver: RequestResolver,
 	incomingEvalRouter: IncomingEvalRouter,
 	tasks: IOMap[TaskId, ServerTask],
-)(using log: Log[SyncIO]) extends corama.api.rpc.CoramaInstanceFs2Grpc[IO, Metadata] with SyncIOLogging {
+)(using log: Log[SyncIO]) extends corama.api.rpc.CoramaInstanceFs2Grpc[IO, Metadata] with IOLogging {
 	private def requireLeader(id: TaskId): IO[ServerTask] = tasks.use(id) { serverTask =>
 		serverTask.requireLeader.as(serverTask)
 	}

@@ -7,7 +7,6 @@ import weaver.SimpleIOSuite
 import java.nio.file.Files
 import corama.PartitionId
 import corama.CompiledPath
-import cats.data.NonEmptyList
 import corama.Encoded
 import izumi.reflect.Tag
 import cats.Show
@@ -22,7 +21,7 @@ object StateMachineSuite extends SimpleIOSuite {
 		partition0,
 		pstate,
 		CompiledPath(
-			NonEmptyList.of(CompiledPath.Literal(Encoded("key1").asAnyF)),
+			List(CompiledPath.Literal(Encoded("key1").asAnyF)),
 			terminalTag = implicitly[Tag[Bytes]].tag,
 			codec = implicitly[Codec[Bytes]].asAnyF,
 		),
@@ -33,7 +32,7 @@ object StateMachineSuite extends SimpleIOSuite {
 		partition1,
 		PStateId("pstate-1"),
 		CompiledPath(
-			NonEmptyList.of(CompiledPath.Literal(Encoded("key2").asAnyF)),
+			List(CompiledPath.Literal(Encoded("key2").asAnyF)),
 			terminalTag = implicitly[Tag[Bytes]].tag,
 			codec = implicitly[Codec[Bytes]].asAnyF,
 		),
@@ -44,7 +43,7 @@ object StateMachineSuite extends SimpleIOSuite {
 		partition1,
 		PStateId("pstate-1"),
 		CompiledPath(
-			NonEmptyList.of(CompiledPath.Literal(Encoded("key3").asAnyF)),
+			List(CompiledPath.Literal(Encoded("key3").asAnyF)),
 			terminalTag = implicitly[Tag[Bytes]].tag,
 			codec = implicitly[Codec[Bytes]].asAnyF,
 		),

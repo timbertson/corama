@@ -5,7 +5,7 @@ import cats.effect.kernel.Ref
 import cats.effect.std.Queue
 import corama.InstanceId
 import fs2.Stream
-import flogger.{Log, SyncIOLogging}
+import flogger.{Log, IOLogging}
 import cats.effect.SyncIO
 import corama.error.ApiError
 
@@ -39,7 +39,7 @@ final class InMemoryRepLog(
 	applyDelay: IO[Unit],
 	pendingApply: Queue[IO, (LogIndex, ReplicationUpdate)],
 	appliedOffsetsQueue: Queue[IO, LogIndex],
-)(using Log[SyncIO]) extends RepLog with SyncIOLogging {
+)(using Log[SyncIO]) extends RepLog with IOLogging {
 	private val log = Ref.unsafe[IO, Vector[(LogIndex, ReplicationUpdate)]](Vector.empty)
 	private val appliedRef = Ref.unsafe[IO, LogIndex](LogIndex(0))
 	private val taskLeadership = group.leadership(instanceId)

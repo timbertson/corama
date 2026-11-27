@@ -55,7 +55,7 @@ object PrettyPrint {
 				}
 				
 				case n: Node.Assign => (Some(n.out), Nil)
-				case n: Node.Partition => (None, Nil)
+				case _: Node.Partition | Node.AllPartitions => (None, Nil)
 
 				case n: Node.PStateNode => {
 					import corama.internal.Node.PStateOp.*

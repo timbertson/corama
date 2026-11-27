@@ -7,7 +7,7 @@ import retry.RetryPolicy
 import retry.RetryPolicies
 import retry.ResultHandler
 import flogger.Log
-import flogger.SyncIOLogging
+import flogger.IOLogging
 import flogger.api.Level
 import cats.effect.SyncIO
 import retry.HandlerDecision
@@ -22,7 +22,7 @@ case class RetryConfig(
 	backoffFactor: Float,
 )
 
-object Retry extends SyncIOLogging {
+object Retry extends IOLogging {
 	val default: RetryPolicy[IO, Any] =
 		RetryPolicies.fibonacciBackoff[IO](1.second).join(RetryPolicies.limitRetries[IO](10))
 
@@ -31,7 +31,7 @@ object Retry extends SyncIOLogging {
 	private class LeaderAwareHandler[A](
 		attemptedLeaders: Ref[IO, Set[InstanceId]],
 		currentLeader: Ref[IO, InstanceId],
-	)(implicit log: Log[SyncIO]) extends ResultHandler[IO, Throwable, A] with SyncIOLogging {
+	)(implicit log: Log[SyncIO]) extends ResultHandler[IO, Throwable, A] with IOLogging {
 
 		override def apply(t: Throwable, details: RetryDetails): IO[HandlerDecision[IO[A]]] = {
 			ErrorTag.extract(t) match {

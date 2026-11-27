@@ -80,21 +80,22 @@ final case class PState(id: PStateId, schema: Schema) {
 
 	private def access[A](rootPath: Path, expected: Tag[A]): Either[String, Lens[A]] = {
 		val rootSchema = this.schema
-		def zip(path: NonEmptyList[PathComponent[?]], schema: Schema): Either[String, Lens[A]] = {
-			def continue(schema: Schema): Either[String, Lens[A]] = {
-				NonEmptyList.fromList(path.tail).fold {
-					// we've hit a leaf. We can deal with classes and sets
-					schema match {
-						case cls: Schema.ClassSchema[?] => matchingClass[A](cls, expected).flatMap { schema => Right(ValueLens[A](this, rootPath, schema)) }
-						case set: Schema.SetSchema[?] => matchingSet[A](set, expected).flatMap { schema => Right(SetLens[A](this, rootPath, schema)) }
-						case other => Left(s"Found incompatible schema at leaf path ${path}: ${other} (leaf schema must be Class or Set)")
-					}
-				} { tail =>
-					zip(tail, schema)
+		def resolve(path: List[PathComponent[?]], schema: Schema): Either[String, Lens[A]] = {
+			NonEmptyList.fromList(path).fold {
+				// we've hit a leaf. We can deal with classes and sets
+				schema match {
+					case cls: Schema.ClassSchema[?] => matchingClass[A](cls, expected).flatMap { schema => Right(ValueLens[A](this, rootPath, schema)) }
+					case set: Schema.SetSchema[?] => matchingSet[A](set, expected).flatMap { schema => Right(SetLens[A](this, rootPath, schema)) }
+					case other => Left(s"Found incompatible schema at leaf path ${path}: ${other} (leaf schema must be Class or Set)")
 				}
+			} { path =>
+				resolveChild(path, schema)
 			}
+		}
+
+		def resolveChild(path: NonEmptyList[PathComponent[?]], schema: Schema): Either[String, Lens[A]] = {
 			schema match {
-				case Schema.MapSchema(k: Schema, v: Schema, _) => checkType(path.head, k) *> continue(v)
+				case Schema.MapSchema(k: Schema, v: Schema, _) => checkType(path.head, k) *> resolve(path.tail, v)
 				case Schema.FixedKeySchema(shape: Map[String, Schema]) =>
 					for {
 						_ <- checkType(path.head, Schema.string)
@@ -104,13 +105,14 @@ final case class PState(id: PStateId, schema: Schema) {
 							case _: Var[?] => Left(s"Path component within a FixedKeySchema must be a literal: ${path}")
 						}
 						valueSchema <- shape.get(key).toRight(s"${path.head} not found in fixed keys: ${shape.keys}")
-						result <- continue(valueSchema)
+						result <- resolve(path.tail, valueSchema)
 					} yield result
 
 				case leaf: LeafSchema[?] => Left(s"Path ($path) attempted to enter leaf schema: ${leaf}")
 			}
 		}
-		zip(rootPath.raw, rootSchema)
+
+		resolve(rootPath.raw, rootSchema)
 	}
 }
 

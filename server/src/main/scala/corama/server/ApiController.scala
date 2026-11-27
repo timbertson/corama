@@ -8,7 +8,7 @@ import corama.api.rpc.AppendRequest
 import corama.api.rpc.QueryRequest
 import corama.api.rpc.Response
 import flogger.Log
-import flogger.SyncIOLogging
+import flogger.IOLogging
 import scala.util.Success
 import scala.util.Try
 import cats.effect.SyncIO
@@ -18,7 +18,7 @@ class ApiController(
 	clusterConfig: ClusterConfig,
 	clusterClient: ClusterClient,
 	requestResolver: RequestResolver
-)(using log: Log[SyncIO]) extends rpc.CoramaFs2Grpc[IO, Metadata] with SyncIOLogging {
+)(using log: Log[SyncIO]) extends rpc.CoramaFs2Grpc[IO, Metadata] with IOLogging {
 	// TODO: accept requests without an explicit partition
 	override def append(request: AppendRequest, ctx: Metadata): IO[Response] = {
 		val tryPartition = request.partition.map(PartitionId.apply) match {

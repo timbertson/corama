@@ -1,13 +1,11 @@
 package corama.server
 
 import cats.syntax.all.*
-import weaver.SimpleIOSuite
 import weaver.scalacheck.Checkers
 import org.scalacheck.Gen
 import cats.effect.IO
 import flogger.Log
 import cats.effect.SyncIO
-import flogger.weavercompat.*
 import corama.Bytes
 import corama.SelectOptions
 import java.time.Instant
@@ -15,7 +13,7 @@ import weaver.Expectations
 import corama.server.db.RocksDb
 import cats.arrow.FunctionK
 
-object StorageSuite extends SimpleIOSuite with Checkers {
+object StorageSuite extends CoramaSuite {
 	import Fixtures.*
 	import TestUtil.*
 	import StorageUtil.*

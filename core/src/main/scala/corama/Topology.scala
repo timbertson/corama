@@ -189,6 +189,7 @@ final case class Topology[S, R](
 							| _ : Node.PStateNode
 							| _ : Node.PStateUpdate
 							| _ : Node.LocalAppend
+							| Node.AllPartitions
 								=> continuationAfterOpt(afterNode, tail)
 
 						case Node.If(cond, ifBranch, elseBranch, _branchOut) =>

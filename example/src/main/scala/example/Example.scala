@@ -8,7 +8,8 @@ import corama.server.ClusterConfig
 import corama.server.Cluster
 import corama.client.TopologyClient
 import corama.internal.PrettyPrint
-import flogger.SyncIOLogging
+import flogger.IOLogging
+import org.slf4j.bridge.SLF4JBridgeHandler
 
 /** A slice of `example.HelloWorldModule` rewritten in [[Flow]], as an API check.
   *
@@ -20,7 +21,9 @@ import flogger.SyncIOLogging
   * `Object`, and the fan-out at `.each(Ops.EXPLODE, "*ticketIds").out("*ticketId")`
   * is invisible in the types. Here the same shape typechecks, and `Interp` runs it.
   */
-object Example extends IOApp with SyncIOLogging {
+object Example extends IOApp with IOLogging {
+	SLF4JBridgeHandler.removeHandlersForRootLogger(); SLF4JBridgeHandler.install()
+
 	import io.circe.generic.auto._
 	implicit val log: Log[SyncIO] = Log.empty
 

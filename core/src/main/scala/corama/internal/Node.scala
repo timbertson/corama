@@ -70,6 +70,10 @@ private[corama] object Node {
 		val deps = Dependencies(List(in), None)
 	}
 
+	case object AllPartitions extends NodeOp {
+		val deps = Dependencies(Nil, None)
+	}
+
 	case class If(cond: VarId, ifBlock: List[Node], elseBlock: List[Node], out: VarId) extends NodeOp {
 		val deps = Dependencies(List(cond), Some(out))
 		override val children = List(ifBlock, elseBlock)
@@ -144,6 +148,9 @@ private[corama] object Node {
 
 			case p: Flow.Partition[i] =>
 				(List(n(Node.Partition(p.in.vid))), Var.unit.asInstanceOf[Var[A]])
+
+			case Flow.AllPartitions =>
+				(List(n(Node.AllPartitions)), Var.unit.asInstanceOf[Var[A]])
 
 			case b: Flow.Bind[a, A, c1, c2] =>
 				val (n1, v1) = compile(t, n, b.fa)

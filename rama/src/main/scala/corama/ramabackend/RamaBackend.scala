@@ -171,6 +171,10 @@ class RamaBackend(codecRegistry: CodecRegistry) {
 			unwrapPrimitiveInto(in, rawVar).hashPartition(compileVar(rawVar))
 		}
 
+		case Node.AllPartitions => {
+			Block.allPartition()
+		}
+
 		case Node.Assign(in, out) =>
 			if (in === Var.unit.vid) {
 				// TODO: is there any need to use Tagged here?

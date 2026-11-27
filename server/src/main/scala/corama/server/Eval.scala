@@ -18,7 +18,7 @@ class EvalError(msg: String, pos: SourcePos, cause: Throwable) extends RuntimeEx
 class Eval(
 	metadata: ClusterConfig,
 	log: Log[SyncIO],
-) extends SyncIOLogging {
+) extends IOLogging {
 
 	// Run a topology over some values. This is invoked
 	// only on the owning partition.
@@ -64,6 +64,45 @@ class Eval(
 
 		// continue could throw (from user functions), so wrap it in IO.defer
 		SyncIO.defer(continue)
+	}
+	
+	private def repartition(
+		topologyId: TopologyId,
+		currentNode: Node,
+		currentEdgeId: EdgeId,
+		source: EvalSource,
+		evalState: EvalState,
+		continuation: Continuation,
+		taskPartitions: NonEmptyList[(TaskId, NonEmptyList[Partitioned[NonEmptyList[Env]]])],
+	): SyncIO[Unit] = {
+		/*
+		A partition node fans out to multiple partitions. These child edges are
+		started in parallel. The result notification of this edge being complete is
+		combined (via xor) with the opening of all fanout edges at once.
+		*/
+		for {
+			origin <- source match {
+				case remote: Origin => SyncIO.pure(remote)
+				
+				// if the evaluation started locally and we're repartitioning, register this origin
+				case local: LocalEvalSink[?] =>
+					evalState.outputs.registerEvalSink(local).as(local.origin)
+			}
+			// TODO: short-circuit partitions on this task
+			evalContinuations <- taskPartitions.traverse { case (taskId, partitionedEnvs) =>
+				partitionedEnvs.traverse { partitionedEnv =>
+					EdgeId.generate.map(edge => Partitioned(partitionedEnv.partition, (edge, partitionedEnv.value)))
+				}.map { partitionedEnvs =>
+					EvalContinuation(taskId, origin, topologyId, currentNode.id, partitionedEnvs)
+				}
+			}
+			
+			spawnedEdges = evalContinuations.flatMap(cont => cont.partitions.map(_.value._1))
+			_ <- evalContinuations.traverse_(evalState.outputs.addContinuation)
+
+			closeOriginAndOpenChildren = spawnedEdges.foldLeft(currentEdgeId)(_.xor(_))
+			_ <- evalState.outputs.addNotification(origin, closeOriginAndOpenChildren, None, continuation.agg)
+		} yield ()
 	}
 
 	/** Runs a list of nodes with the given envs. Results are returned to `results`.
@@ -143,29 +182,39 @@ class Eval(
 							combined (via xor) with the opening of all fanout edges at once.
 							*/
 							val taskPartitions = metadata.partitionBatches(envs, env => env.getOrThrow(in))
-							for {
-								origin <- source match {
-									case remote: Origin => SyncIO.pure(remote)
+							repartition(topologyId, node, edgeId, source, evalState, continuation, taskPartitions)
+							// for {
+							// 	origin <- source match {
+							// 		case remote: Origin => SyncIO.pure(remote)
 									
-									// if the evaluation started locally and we're repartitioning, register this origin
-									case local: LocalEvalSink[?] =>
-										evalState.outputs.registerEvalSink(local).as(local.origin)
-								}
-								// TODO: short-circuit partitions on this task
-								evalContinuations <- taskPartitions.traverse { case (taskId, partitionedEnvs) =>
-									partitionedEnvs.traverse { partitionedEnv =>
-										EdgeId.generate.map(edge => Partitioned(partitionedEnv.partition, (edge, partitionedEnv.value)))
-									}.map { partitionedEnvs =>
-										EvalContinuation(taskId, origin, topologyId, node.id, partitionedEnvs)
-									}
-								}
+							// 		// if the evaluation started locally and we're repartitioning, register this origin
+							// 		case local: LocalEvalSink[?] =>
+							// 			evalState.outputs.registerEvalSink(local).as(local.origin)
+							// 	}
+							// 	// TODO: short-circuit partitions on this task
+							// 	evalContinuations <- taskPartitions.traverse { case (taskId, partitionedEnvs) =>
+							// 		partitionedEnvs.traverse { partitionedEnv =>
+							// 			EdgeId.generate.map(edge => Partitioned(partitionedEnv.partition, (edge, partitionedEnv.value)))
+							// 		}.map { partitionedEnvs =>
+							// 			EvalContinuation(taskId, origin, topologyId, node.id, partitionedEnvs)
+							// 		}
+							// 	}
 								
-								spawnedEdges = evalContinuations.flatMap(cont => cont.partitions.map(_.value._1))
-								_ <- evalContinuations.traverse_(evalState.outputs.addContinuation)
+							// 	spawnedEdges = evalContinuations.flatMap(cont => cont.partitions.map(_.value._1))
+							// 	_ <- evalContinuations.traverse_(evalState.outputs.addContinuation)
 
-								closeOriginAndOpenChildren = spawnedEdges.foldLeft(edgeId)(_.xor(_))
-								_ <- evalState.outputs.addNotification(origin, closeOriginAndOpenChildren, None, continuation.agg)
-							} yield ()
+							// 	closeOriginAndOpenChildren = spawnedEdges.foldLeft(edgeId)(_.xor(_))
+							// 	_ <- evalState.outputs.addNotification(origin, closeOriginAndOpenChildren, None, continuation.agg)
+							// } yield ()
+						}
+
+						case Node.AllPartitions => {
+							val taskPartitions = metadata.tasks.map { taskId =>
+								(taskId, metadata.partitionsIn(taskId).map { partitionId =>
+									Partitioned(partitionId, envs)
+								})
+							}
+							repartition(topologyId, node, edgeId, source, evalState, continuation, taskPartitions)
 						}
 
 						case Node.Combine(block, agg, collectFrom, out) => {

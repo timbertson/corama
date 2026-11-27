@@ -3,7 +3,6 @@ package corama.server
 import cats.syntax.all.*
 import weaver.scalacheck.Checkers
 import flogger.*
-import flogger.weaverlog.*
 import cats.effect.IO
 import cats.data.NonEmptyList
 import corama.*
@@ -45,14 +44,16 @@ object EvaluationSuite extends CoramaSuite {
 			val t = Topologies()
 			val events = t.depot[(String, String)]("depot")
 			val kvStore = t.pstate("kv", Schema.mapOf[String](Schema[String], Subindex.nonIndexed))
-			val setStore = t.pstate("set", Schema.mapOf[String](Schema.set[String](Subindex.indexed), Subindex.nonIndexed))
+			val valueSets = t.pstate("valueSets", Schema.mapOf[String](Schema.set[String](Subindex.indexed), Subindex.nonIndexed))
+			val allKeysStore = t.pstate("allKeys", Schema.set[String](Subindex.indexed))
 			val _ = t.stream(events, Agg.unit) { kv =>
 				for {
 					key <- kv.map(_._1)
 					value <- kv.map(_._2)
 					_ <- Flow.hashPartition(key)
 					_ <- kvStore.valueAt(Path(key)).put(value)
-					_ <- setStore.setAt(Path(key)).add(value)
+					_ <- valueSets.setAt(Path(key)).add(value)
+					_ <- allKeysStore.setAt(Path.root).add(key)
 				} yield Var.unit
 			}
 
@@ -67,29 +68,36 @@ object EvaluationSuite extends CoramaSuite {
 			val getSet = t.query("getSet", Agg.collect[List, String]) { (key: Var[String]) =>
 				for {
 					_ <- Flow.hashPartition(key)
-					values <- setStore.setAt[String](Path(key)).selectAll
+					values <- valueSets.setAt[String](Path(key)).selectAll
 				} yield values
 			}
 
-			// val getKeys = t.query("getKeys", Agg.list[String]) { (unit: Var[Unit]) => {
-			// 	// TODO: need Flow.allPartitions
-			// 	for {
-			// 		_ <- Flow.allPartitions
-			// 		???
-			// 	} yield keys
-			// }
+			val getAllKeys = t.query("getKeys", Agg.list[String]) { (unit: Var[Unit]) =>
+				for {
+					_ <- Flow.allPartitions
+					keys <- allKeysStore.setAt[String](Path.root).selectAll
+				} yield keys
+			}
 
 			runSync(Cluster.inMemoryCluster(clusterConfig, t).use { client =>
 				for {
 					_ <- client.append(events, "key1" -> "value1")
 					_ <- client.append(events, "key1" -> "value2")
 					_ <- client.append(events, "key1" -> "value3")
+					_ <- client.append(events, "key2" -> "")
+					_ <- client.append(events, "key3" -> "")
 					finalValue <- client.query(getKv, "key1")
 					allValues <- client.query(getSet, "key1")
+					allKeys <- client.query(getAllKeys, ())
 				} yield {
 					expect.all(
 						clue(finalValue) === List("value3"),
-						clue(allValues) === List("value1", "value2", "value3")
+						
+						// sets are sorted lexicographically within a single partition
+						clue(allValues) === List("value1", "value2", "value3"),
+						
+						// but multi-partitioning ordering is undefined
+						clue(allKeys.sorted) === List("key1", "key2", "key3"),
 					)
 				}
 			})

@@ -8,12 +8,12 @@ import cats.data.NonEmptyList
 import cats.effect.Resource
 import corama.server.ratis.Server
 import corama.server.ratis.RatisClusterClient
-import flogger.SyncIOLogging
+import flogger.IOLogging
 import corama.client.TopologyClient
 import corama.client.ApiClient
 import cats.effect.SyncIO
 
-object Cluster extends SyncIOLogging {
+object Cluster extends IOLogging {
 	// Run a full cluster on localhost
 	def runningCluster(config: ClusterConfig, topologies: Topologies)(using log: Log[SyncIO]): ActiveResource[IO, ClusterClient] = {
 		{

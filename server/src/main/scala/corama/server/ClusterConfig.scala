@@ -107,9 +107,13 @@ case class ClusterConfig private(
 	def taskFor(partition: PartitionId): TaskId = TaskId(partition.id % numTasks)
 	
 	def allPartitions = (0 until numPartitions).map(PartitionId.apply)
+	
+	private val taskToPartitionMap: Map[TaskId, NonEmptyList[PartitionId]] = tasks.map { taskId =>
+		(taskId, NonEmptyList.fromListUnsafe(allPartitions.filter(p => taskFor(p) === taskId).toList))
+	}.toList.toMap
 
-	def partitionsIn(task: TaskId): List[PartitionId] = {
-		allPartitions.filter(p => taskFor(p) === task).toList
+	def partitionsIn(task: TaskId): NonEmptyList[PartitionId] = {
+		taskToPartitionMap.get(task).getOrElse { throw new RuntimeException(s"Invalid TaskId: $task") }
 	}
 
 	def partitionBatches[A](values: NonEmptyList[A], keyFn: A => Any): NonEmptyList[(TaskId, NonEmptyList[Partitioned[NonEmptyList[A]]])] = {

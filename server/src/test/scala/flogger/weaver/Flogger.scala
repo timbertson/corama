@@ -7,57 +7,57 @@ import java.{util => ju}
 import _root_.weaver.SourceLocation
 import scala.jdk.CollectionConverters.*
 
-class WeaverLogOutputSync(wl: WeaverLog[SyncIO], implicitOutput: LogOutput[SyncIO]) extends LogOutput[SyncIO] {
-	override val name: String = implicitOutput.name
+// class WeaverLogOutputSync(wl: WeaverLog[SyncIO], implicitOutput: LogOutput[SyncIO]) extends LogOutput[SyncIO] {
+// 	override val name: String = implicitOutput.name
 
-	override def isEnabledFor(level: Level): SyncIO[Boolean] = SyncIO.pure(true)
+// 	override def isEnabledFor(level: Level): SyncIO[Boolean] = SyncIO.pure(true)
 
-	override def log(level: Level, jctx: ju.Map[String, String], msg: => String): SyncIO[Unit] =
-		log(level, jctx, msg, null)
+// 	override def log(level: Level, jctx: ju.Map[String, String], msg: => String): SyncIO[Unit] =
+// 		log(level, jctx, msg, null)
 
-	override def log(level: Level, jctx: ju.Map[String, String], msg: => String, error: Throwable): SyncIO[Unit] = {
-		// construct a fake source location that's slightly better than everything coming from this file
-		implicit val sl: SourceLocation = SourceLocation(
-			filePath = implicitOutput.name,
-			fileRelativePath = implicitOutput.name,
-			line = 0,
-			sourceLineAndColumn = None
-		)
-		val ctx = jctx.asScala.toMap
-		if (error == null) {
-			level match {
-				case Level.Error => wl.error(msg, ctx)
-				case Level.Warn => wl.warn(msg, ctx)
-				case Level.Info => wl.info(msg, ctx)
-				case Level.Debug => wl.debug(msg, ctx)
-				case Level.Trace => wl.debug(msg, ctx)
-			}
-		} else {
-			level match {
-				case Level.Error => wl.error(msg, ctx, error)
-				case Level.Warn => wl.warn(msg, ctx, error)
-				case Level.Info => wl.info(msg, ctx, error)
-				case Level.Debug => wl.debug(msg, ctx, error)
-				case Level.Trace => wl.debug(msg, ctx, error)
-			}
-		}
-	}
-}
+// 	override def log(level: Level, jctx: ju.Map[String, String], msg: => String, error: Throwable): SyncIO[Unit] = {
+// 		// construct a fake source location that's slightly better than everything coming from this file
+// 		implicit val sl: SourceLocation = SourceLocation(
+// 			filePath = implicitOutput.name,
+// 			fileRelativePath = implicitOutput.name,
+// 			line = 0,
+// 			sourceLineAndColumn = None
+// 		)
+// 		val ctx = jctx.asScala.toMap
+// 		if (error == null) {
+// 			level match {
+// 				case Level.Error => wl.error(msg, ctx)
+// 				case Level.Warn => wl.warn(msg, ctx)
+// 				case Level.Info => wl.info(msg, ctx)
+// 				case Level.Debug => wl.debug(msg, ctx)
+// 				case Level.Trace => wl.debug(msg, ctx)
+// 			}
+// 		} else {
+// 			level match {
+// 				case Level.Error => wl.error(msg, ctx, error)
+// 				case Level.Warn => wl.warn(msg, ctx, error)
+// 				case Level.Info => wl.info(msg, ctx, error)
+// 				case Level.Debug => wl.debug(msg, ctx, error)
+// 				case Level.Trace => wl.debug(msg, ctx, error)
+// 			}
+// 		}
+// 	}
+// }
 
-class WeaverLogCtxSync(wl: WeaverLog[SyncIO], val context: ju.Map[String, String]) extends Log[SyncIO] {
+// class WeaverLogCtxSync(wl: WeaverLog[SyncIO], val context: ju.Map[String, String]) extends Log[SyncIO] {
 
-	override def unsafeContext: ju.Map[String, String] = context
+// 	override def unsafeContext: ju.Map[String, String] = context
 
-	override def output(implicit implicitOutput: LogOutput[SyncIO]): LogOutput[SyncIO] = {
-		new WeaverLogOutputSync(wl, implicitOutput)
-	}
+// 	override def output(implicit implicitOutput: LogOutput[SyncIO]): LogOutput[SyncIO] = {
+// 		new WeaverLogOutputSync(wl, implicitOutput)
+// 	}
 
-	override def addContext(ctx: (String, String)*): Log[SyncIO] = new WeaverLogCtxSync(wl, Log.Impl.addContext(context, ctx))
-}
+// 	override def addContext(ctx: (String, String)*): Log[SyncIO] = new WeaverLogCtxSync(wl, Log.Impl.addContext(context, ctx))
+// }
 
-// Note: intended to be used at the root level, so there should be no context requiring propagation
-implicit def weaverLogCtx(implicit wl: WeaverLog[IO]): Log[SyncIO] =
-	new WeaverLogCtxSync(SyncIOUtil.syncLog(wl), Log.emptyCtx)
+// // Note: intended to be used at the root level, so there should be no context requiring propagation
+// implicit def weaverLogCtx(implicit wl: WeaverLog[IO]): Log[SyncIO] =
+// 	new WeaverLogCtxSync(SyncIOUtil.syncLog(wl), Log.emptyCtx)
 
 
 object SyncIOUtil {

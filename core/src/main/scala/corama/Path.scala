@@ -1,6 +1,5 @@
 package corama
 
-import cats.data.NonEmptyList
 import cats.syntax.all.*
 import izumi.reflect.Tag
 import izumi.reflect.macrortti.LightTypeTag
@@ -17,15 +16,17 @@ object PathComponent {
 	def apply[A](value: MaybeVar[A]) = new PathComponent(value)
 }
 
-case class Path private(private[corama] raw: NonEmptyList[PathComponent[?]]) {
-	def /[A](v: A)(implicit I: IntoVar[A], tag: Tag[I.T]): Path = copy(raw.append(
+case class Path private(private[corama] raw: List[PathComponent[?]]) {
+	def /[A](v: A)(implicit I: IntoVar[A], tag: Tag[I.T]): Path = copy(raw.appended(
 		new PathComponent[I.T](I.intoVar(v))
 	))
 }
 
 object Path {
+	def root: Path = Path(Nil)
+
 	def apply[A](value: A)(implicit I: IntoVar[A]) =
-		new Path(NonEmptyList.one(PathComponent(I.intoVar(value))))
+		new Path(List(PathComponent(I.intoVar(value))))
 }
 
 object CompiledPath {
@@ -48,7 +49,7 @@ object CompiledPath {
 	}
 }
 
-private [corama] case class CompiledPath(path: NonEmptyList[CompiledPath.Component], terminalTag: LightTypeTag, codec: AnyCodec) {
+private [corama] case class CompiledPath(path: List[CompiledPath.Component], terminalTag: LightTypeTag, codec: AnyCodec) {
 	import CompiledPath._
 	def ins: List[VarId] = path.toList.mapFilter {
 		case Literal(encoded) => None
@@ -56,7 +57,7 @@ private [corama] case class CompiledPath(path: NonEmptyList[CompiledPath.Compone
 	}
 
 	def appendVar(v: VarId, terminalTag: LightTypeTag, codec: AnyCodec) = {
-		CompiledPath(path.append(Variable(v)), terminalTag, codec)
+		CompiledPath(path.appended(Variable(v)), terminalTag, codec)
 	}
 }
 

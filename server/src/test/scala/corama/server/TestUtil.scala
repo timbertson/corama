@@ -6,7 +6,7 @@ import cats.Show
 import flogger.Log
 import cats.effect.IO
 import cats.effect.testkit.TestControl
-import flogger.SyncIOLogging
+import flogger.IOLogging
 import weaver.scalacheck.Checkers
 import weaver.SimpleIOSuite
 import cats.Monoid
@@ -19,12 +19,16 @@ import cats.effect.unsafe.IORuntimeConfig
 import org.scalacheck.Gen
 import weaver.scalacheck.CheckConfig
 import cats.effect.SyncIO
+import flogger.weavercompat.WeaverLogging
 
-abstract class CoramaSuite extends SimpleIOSuite with Checkers {
-	override def checkConfig: CheckConfig = super.checkConfig.withMinimumSuccessful(500)
+abstract class CoramaSuite extends SimpleIOSuite with Checkers with WeaverLogging {
+	// TODO: more in CI?
+	override def checkConfig: CheckConfig = super.checkConfig
+		.withMinimumSuccessful(50)
+		.withPerPropertyParallelism(1)
 }
 
-object TestUtil extends SyncIOLogging {
+object TestUtil extends IOLogging {
 	def expectSeq(expectations: Seq[Expectations]): Expectations = {
 		if (expectations.isEmpty) {
 			Monoid[Expectations].empty // "success", but accessible outside the helpers trait

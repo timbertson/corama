@@ -1,7 +1,5 @@
 package corama.integration
 
-import flogger.*
-import flogger.weaverlog.*
 import cats.effect.IO
 import cats.data.NonEmptyList
 import corama.client.TopologyClient

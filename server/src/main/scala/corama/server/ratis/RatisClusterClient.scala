@@ -12,7 +12,7 @@ import org.apache.ratis.protocol.RaftClientReply
 import org.apache.ratis.protocol.RaftGroup
 import org.apache.ratis.conf.RaftProperties
 import org.apache.ratis.conf.Parameters
-import flogger.SyncIOLogging
+import flogger.IOLogging
 import flogger.Log
 import corama.server.ClusterConfig
 import io.grpc.Metadata
@@ -27,7 +27,7 @@ case class GroupClient(raft: RaftClient, group: RaftGroup)
 class RatisClusterClient(
 	val raftClients: IOMap[TaskId, GroupClient],
 	val instanceClients: IOMap[InstanceId, rpc.CoramaInstanceFs2Grpc[IO, Metadata]],
-)(using log: Log[SyncIO]) extends ClusterClient with SyncIOLogging {
+)(using log: Log[SyncIO]) extends ClusterClient with IOLogging {
 	def invokeRaft(taskId: TaskId)(block: GroupClient => IO[RaftClientReply]): IO[RaftClientReply] = {
 		raftClients.use(taskId)(block).flatMap { reply =>
 			IO.fromEither(Option(reply.getException()).toLeft(reply))
@@ -55,7 +55,7 @@ class RatisClusterClient(
 	}
 }
 
-object RatisClusterClient extends SyncIOLogging {
+object RatisClusterClient extends IOLogging {
 	// one RaftClient per task in a trenchcoat
 	def apply(config: ClusterConfig)(using log: Log[SyncIO]): Resource[IO, RatisClusterClient] = {
 		for {

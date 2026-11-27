@@ -17,7 +17,7 @@ import cats.syntax.all.*
 import corama.*
 import corama.error.Util
 import corama.server.db.RocksDb
-import flogger.SyncIOLogging
+import flogger.IOLogging
 import flogger.Log
 import fs2.Stream
 
@@ -101,7 +101,7 @@ final class ServerTask private[server] (
 	submissions: Queue[IO, ServerTask.Submission],
 	outputsQueue: Queue[IO, (EvalState.Outputs, Option[ServerTask.PendingAck])],
 	pendingAcks: Queue[IO, ServerTask.PendingAck],
-)(using log: Log[SyncIO]) extends SyncIOLogging {
+)(using log: Log[SyncIO]) extends IOLogging {
 	import TaskCommand.*
 	import ServerTask.*
 

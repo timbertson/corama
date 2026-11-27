@@ -3,7 +3,7 @@ package corama.server.ratis
 import corama.server.*
 import cats.effect.IO
 import corama.*
-import flogger.SyncIOLogging
+import flogger.IOLogging
 import flogger.Log
 import fs2.Stream
 import org.apache.ratis.protocol.exceptions.NotLeaderException
@@ -13,7 +13,7 @@ import corama.error.ApiError
 final class RatisRepLog(
 	proposer: LocalProposer,
 	stateMachine: StateMachine,
-)(using Log[SyncIO]) extends RepLog with SyncIOLogging {
+)(using Log[SyncIO]) extends RepLog with IOLogging {
 	def submit(update: ReplicationUpdate): IO[Proposal] = {
 		IO.pure {
 			Proposal(IO.fromCompletableFuture {

@@ -112,6 +112,9 @@ lazy val rama = (project in file("rama")).settings(
 lazy val example = (project in file("example")).settings(
   commonSettings,
   Compile / mainClass := Some("example.Example"),
+  libraryDependencies ++= Seq(
+    "org.slf4j" % "jul-to-slf4j" % "2.0.20",
+  ),
   dependencyOverrides += "com.google.guava" % "guava" % "32.1.3-jre",
 ).dependsOn(core, rama, server)
 

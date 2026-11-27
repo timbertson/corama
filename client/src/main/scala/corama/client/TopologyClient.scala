@@ -13,10 +13,10 @@ import corama.Topologies
 import corama.AckReturns
 import flogger.Log
 import cats.effect.SyncIO
-import flogger.SyncIOLogging
+import flogger.IOLogging
 
 // wraps an ApiClient with a typed API & codec support
-class TopologyClient(topologies: Topologies, base: ApiClient) extends SyncIOLogging {
+class TopologyClient(topologies: Topologies, base: ApiClient) extends IOLogging {
 	private val ackCodec = AckReturns.codec(topologies)
 
 	def append[A](depot: Depot[A], value: A)(using codec: Codec[A])(using log: Log[SyncIO]): IO[AckReturns] = {

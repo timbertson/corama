@@ -19,7 +19,7 @@ import cats.effect.Clock
 import flogger.api.Level
 
 // Tracker for every topology spawned by a given depot append (or query)
-private[corama] final class EvalResults(results: Map[TopologyId, LocalEvalSink[?]])(using log: Log[SyncIO]) extends SyncIOLogging {
+private[corama] final class EvalResults(results: Map[TopologyId, LocalEvalSink[?]])(using log: Log[SyncIO]) extends IOLogging {
 	def forTopology[R](topology: Topology[?, R]): Try[LocalEvalSink[R]] =
 		results.get(topology.id)
 			.toRight(err(s"TopologyResults(${topology.id}) not found")).toTry
@@ -33,7 +33,7 @@ private[corama] final class EvalResults(results: Map[TopologyId, LocalEvalSink[?
 	}.map(_.toMap)
 }
 
-private[corama] object EvalResults extends SyncIOLogging {
+private[corama] object EvalResults extends IOLogging {
 	def apply(clusterConfig: ClusterConfig, instanceId: InstanceId, topologies: List[Topology[?, ?]])(using baseLog: Log[SyncIO]): SyncIO[EvalResults] = {
 		baseLog.debug(s"Creating a local result sink for ${topologies.map(_.id)}") *>
 		(topologies.traverse { topology =>
@@ -108,7 +108,7 @@ private[corama] final class LocalEvalSink[R](
 	acc: Ref[IO, R],
 	val deadline: Instant,
 	done: Deferred[IO, Try[R]],
-) extends EvalSink[R] with EvalSource with SyncIOLogging {
+) extends EvalSink[R] with EvalSource with IOLogging {
 	def asAny: LocalEvalSink[Any] = this.asInstanceOf[LocalEvalSink[Any]]
 
 	// NOTE: this can open a new edge, close an edge, or do _both_

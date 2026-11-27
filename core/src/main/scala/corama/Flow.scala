@@ -30,6 +30,7 @@ object Flow {
 	private[corama] case class ExplodeOp[O](tag: Tag[O], codec: Codec[O], pos: SourcePos, ins: List[Var[Any]], f: List[Any] => Seq[O]) extends Flow[O, Any]
 	private[corama] case class FilterOp[I](pos: SourcePos, ins: List[Var[Any]], f: List[Any] => Boolean) extends Flow[Unit, Any]
 	private[corama] case class Partition[I](in: Var[I]) extends Flow[Unit, Any]
+	private[corama] case object AllPartitions extends Flow[Unit, Any]
 
 	private[corama] case class If[A, C0, C1, C2](tag: Tag[A], codec: Codec[A], cond: Flow[Boolean, C0], ifBlock: Flow[A, C1], elseBlock: Flow[A, C2]) extends Flow[A, C0 & C1 & C2]
 	private[corama] case class Combine[A, Ctx](tag: Tag[A], codec: Codec[A], block: Flow[A, Ctx], agg: corama.Agg[A]) extends Flow[A, Ctx & Batch]
@@ -60,6 +61,8 @@ object Flow {
 	/** Move downstream execution to the partition owning `v`.
 	  */
 	def hashPartition[A](v: Var[A]): Flow[Unit, Any] = Partition(v)
+
+	def allPartitions: Flow[Unit, Any] = AllPartitions
 
 	def unit: Flow[Unit, Any] = Pure(Var.unit)
 }
