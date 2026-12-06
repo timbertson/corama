@@ -8,7 +8,7 @@ import corama.*
 	*/
 object ServerCodecs {
 	import Codec.via
-	implicit val txId: Codec[LogIndex] = via[LogIndex, Long](_.value)(LogIndex.apply)
+	implicit val logIndex: Codec[LogIndex] = via[LogIndex, Long](_.value)(LogIndex.apply)
 	implicit val depotId: Codec[DepotId] = via[DepotId, String](_.value)(DepotId.apply)
 	implicit val pstateId: Codec[PStateId] = via[PStateId, String](_.value)(PStateId.apply)
 	implicit val depotAppend: Codec[DepotAppend] = via[DepotAppend, Bytes](_.value)(DepotAppend.apply)
@@ -19,12 +19,13 @@ object ServerCodecs {
 		via[PStateUpdate, (PStateKey, Option[Bytes])](p => (p.key, p.value)) { case (key, value) => PStateUpdate(key, value) }
 
 	implicit val depotAppends: Codec[DepotAppends] =
-		via[DepotAppends, (DepotId, Array[(Int, Bytes)])]
+		via[DepotAppends, (DepotId, Seq[(Int, Bytes)])]
 			(d => (d.id, d.updates.map(append => (append.partition.id, append.value.value))))
-			{ case (id, values) => DepotAppends(id, values.map { (partition, value) => Partitioned(PartitionId(partition), DepotAppend(value)) }.toArray) }
+			{ case (id, values) => DepotAppends(id, values.map { (partition, value) => Partitioned(PartitionId(partition), DepotAppend(value)) }) }
+
 
 	implicit val replicationUpdate: Codec[ReplicationUpdate] =
-		via[ReplicationUpdate, ((List[DepotAppends]), Array[PStateUpdate])](r => ((r.depotAppends), r.pstateUpdates)) {
-			case ((depotAppends), pstateUpdates) => ReplicationUpdate(depotAppends, pstateUpdates)
+		via[ReplicationUpdate, (Seq[DepotAppends], Seq[PStateUpdate], Option[LogIndex])](r => (r.depotAppends, r.pstateUpdates, r.completedOffset)) {
+			case (depotAppends, pstateUpdates, completedOffset) => ReplicationUpdate(depotAppends, pstateUpdates, completedOffset)
 		}
 }

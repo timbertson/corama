@@ -18,31 +18,44 @@ class IncomingEvalRouter(config: ClusterConfig, slots: Ref[IO, Map[EvalId, Local
 	private val timeoutError = new RuntimeException(s"Eval timed out after ${config.evalTimeout.toSeconds}s")
 	
 	def cleanupLoop: IO[Nothing] = {
-		(IO.sleep(config.evalTimeout * 1.5) *> cleanupExpired).foreverM
+		// TODO: cleanup eagerly in response to an eval completing, and only cleanup
+		// expired slots here
+		(IO.sleep(config.evalTimeout * 1.5) *> cleanupSlots).foreverM
 	}
 	
-	private def cleanupExpired: IO[Unit] = {
+	private def cleanupSlots: IO[Unit] = {
 		Clock[IO].realTimeInstant.flatMap { now =>
-			slots.modify { slots =>
-				val (keep, drop) = slots.partition { (_, slot) =>
-					slot.deadline.isAfter(now)
+			// first get the IDs of completed slots
+			slots.get.flatMap { slotMap =>
+				slotMap.toList.traverseFilter { (evalId, slot) =>
+					slot.isComplete.flatMap { isComplete =>
+						if (isComplete) {
+							IO.pure(Some(evalId))
+						} else if (slot.deadline.isBefore(now)) {
+							slot.fail(timeoutError).as(Some(evalId))
+						} else {
+							IO.pure(None)
+						}
+					}
+				}.flatMap { (expiredIds: List[EvalId]) =>
+					// then update the map
+					slots.update(_.removedAll(expiredIds))
 				}
-				(keep.toMap, drop)
-			}.flatMap { dropped =>
-				dropped.toList.traverse_(_._2.fail(timeoutError))
 			}
 		}
 	}
-
-	def running[A](destination: LocalEvalSink[A]): Resource[IO, Unit] = {
-		val acquire = for {
-			_ <- slots.update(_.updated(destination.origin.evalId, destination.asInstanceOf[LocalEvalSink[Any]]))
-		} yield ()
-		Resource.make(acquire) { _ =>
-			slots.update(_.removed(destination.origin.evalId))
+	
+	def install[A](destination: LocalEvalSink[A]): IO[Unit] = {
+		destination.setOwner(this) *>
+		slots.update { slotMap =>
+			slotMap.updated(destination.origin.evalId, destination.asInstanceOf[LocalEvalSink[Any]])
 		}
 	}
-	
+
+	def uninstall[A](evalId: EvalId): IO[Unit] = {
+		slots.update(_.removed(evalId))
+	}
+
 	def invoke(evalId: EvalId, edge: EdgeId, value: Try[Option[Bytes]]): IO[Unit] = {
 		for {
 			map <- slots.get

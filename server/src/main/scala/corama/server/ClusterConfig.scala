@@ -65,6 +65,7 @@ case class ClusterConfig private(
 	instances: NonEmptyList[ClusterInstance],
 	networkConfig: PerInstance[NetworkConfig],
 	numPartitions: Int,
+	maxBatchSize: Int,
 	dataRoot: String,
 	evalTimeout: FiniteDuration,
 	grpcRetry: RetryPolicy[IO, Any]
@@ -149,6 +150,7 @@ object ClusterConfig {
 		numTasks: Int = 2,
 		numPartitions: Int = 2,
 		numInstances: Int = 2,
+		maxBatchSize: Int = 32,
 		evalTimeout: FiniteDuration = 2.seconds,
 		tempDirResource: Resource[IO, String] = tempDir(),
 	): Resource[IO, ClusterConfig] = {
@@ -159,6 +161,7 @@ object ClusterConfig {
 				numInstances = numInstances,
 				numTasks = numTasks,
 				numPartitions = numPartitions,
+				maxBatchSize = maxBatchSize,
 				evalTimeout = evalTimeout,
 			)
 		}
@@ -170,6 +173,7 @@ object ClusterConfig {
 		numTasks: Int = 2,
 		numPartitions: Int = 2,
 		numInstances: Int = 2,
+		maxBatchSize: Int = 32,
 		evalTimeout: FiniteDuration = 2.seconds,
 	): IO[ClusterConfig] = {
 		local(
@@ -178,6 +182,7 @@ object ClusterConfig {
 			numInstances = numInstances,
 			numTasks = numTasks,
 			numPartitions = numPartitions,
+			maxBatchSize = maxBatchSize,
 			evalTimeout = evalTimeout
 		)
 	}
@@ -188,6 +193,7 @@ object ClusterConfig {
 		networkConfig: PerInstance[NetworkConfig],
 		numTasks: Int,
 		numPartitions: Int,
+		maxBatchSize: Int,
 		evalTimeout: FiniteDuration,
 		clusterId: Option[String] = None,
 		grpcRetry: RetryPolicy[IO, Any] = Retry.default
@@ -198,6 +204,7 @@ object ClusterConfig {
 				tasks = tasks,
 				numPartitions = numPartitions,
 				instances = instances,
+				maxBatchSize = maxBatchSize,
 				networkConfig = networkConfig,
 				dataRoot = dataRoot,
 				evalTimeout = evalTimeout,
@@ -212,6 +219,7 @@ object ClusterConfig {
 		numInstances: Int,
 		numTasks: Int,
 		numPartitions: Int,
+		maxBatchSize: Int,
 		evalTimeout: FiniteDuration,
 		// allow one retry to resolve leadership changes transparently
 		grpcRetry: RetryPolicy[IO, Any] = RetryPolicies.limitRetries(1)
@@ -238,6 +246,7 @@ object ClusterConfig {
 			tasks = tasks,
 			numPartitions = numPartitions,
 			instances = instances,
+			maxBatchSize = maxBatchSize,
 			networkConfig = PerInstance(networkConfig.toList.toMap),
 			dataRoot = dataRoot,
 			evalTimeout = evalTimeout,

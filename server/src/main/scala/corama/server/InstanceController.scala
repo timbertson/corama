@@ -24,6 +24,8 @@ import corama.error.Util.asAnyF
 import scala.util.Failure
 import scala.util.Success
 import cats.effect.SyncIO
+import cats.effect.Deferred
+import scala.util.Try
 
 class InstanceController(
 	config: ClusterConfig,
@@ -48,7 +50,9 @@ class InstanceController(
 				op <- IO.fromTry(requestResolver.resolveAppend(request))
 				taskId = config.taskFor(op.partition)
 				task <- requireLeader(taskId)
-				result <- task.performOp(op.value)
+				waiter <- Deferred[IO, AckReturns]
+				_ <- task.append(op.value.copy())
+				result <- waiter.get
 				serialized = AckReturns.codec(topologies).encode(result)
 			} yield Response.of(value = Some(ByteString.copyFrom(serialized)))
 		}
@@ -60,7 +64,9 @@ class InstanceController(
 				op <- IO.fromTry(requestResolver.resolveQuery(request))
 				taskId = config.taskFor(op.partition)
 				task <- requireLeader(taskId)
-				result <- task.performOp(op.value)
+				reply <- Deferred[IO, Try[Any]]
+				_ <- task.enqueue(op.value.copy(reply = Some(reply)))
+				result <- reply.get
 				serialized = op.value.q.topology.codec.asAnyF.encode(result)
 			} yield Response.of(value = Some(ByteString.copyFrom(serialized)))
 		}
@@ -112,7 +118,7 @@ class InstanceController(
 					}
 				}
 				continuation <- IO.fromTry(topology.continuationAfter(NodeId(request.afterNode)))
-				_ <- task.continue(TaskCommand.Continue(
+				_ <- task.enqueue(ServerTask.Continue(
 					Instant.ofEpochSecond(deadlineProto.seconds, deadlineProto.nanos),
 					origin,
 					topology.id,

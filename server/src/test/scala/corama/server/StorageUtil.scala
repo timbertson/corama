@@ -2,11 +2,10 @@ package corama.server
 
 import org.scalacheck.Gen
 import corama.Bytes
+import corama.server.db.Keyspace
 
 object StorageUtil {
-	// keys are generated as `prefix ++ element` so that scans have real prefix
-	// structure. The element length is fixed so Expected can recover the prefixes
-	// from the keys (dropping the last elemLen bytes).
+	// keys are generated as `prefix ++ element` so that scans have real prefix structure.
 	val elemLen = 4
 
 	val genUpdates: Gen[List[PStateUpdate]] = for {
@@ -16,7 +15,7 @@ object StorageUtil {
 		genKey = for {
 			prefix <- Gen.oneOf(prefixes)
 			elem <- Gen.listOfN(elemLen, Gen.asciiPrintableChar.map(_.toByte)).map(_.toArray)
-		} yield PStateKey(Bytes.Value(prefix.raw ++ elem))
+		} yield PStateKey(Bytes.Value(Array(Keyspace.PStateSet) ++ prefix.raw ++ elem))
 		keyCount <- Gen.choose(10, 50)
 		keySet <- Gen.listOfN(keyCount, genKey).map(_.toSet)
 

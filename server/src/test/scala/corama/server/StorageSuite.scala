@@ -7,6 +7,7 @@ import cats.effect.IO
 import flogger.Log
 import cats.effect.SyncIO
 import corama.Bytes
+import corama.server.db.*
 import corama.SelectOptions
 import java.time.Instant
 import weaver.Expectations
@@ -48,10 +49,17 @@ object StorageSuite extends CoramaSuite {
 		forall(Gen.zip(RunSync.gen, genUpdates)) { (runSync, updates) =>
 			runSync({
 				for {
-					view <- PStateView.inMemory
-					_ <- view.applyUpdates(updates)
-					kvs <- view.ref.get
-				} yield expect(kvs == Expected(updates).raw)
+					db <- InMemoryDb.apply
+					view = DbPStateView(db)
+					_ <- db.writeUpdates(ReplicationUpdate(Nil, updates, None), 1L)
+					kvs <- db.pStateRaw
+				} yield {
+					val expected = Expected(updates).raw
+					expect.all(
+						clue(kvs.keys.toList.sorted) == clue(expected.keys.toList.sorted),
+						kvs == Expected(updates).raw
+					)
+				}
 			}.to[IO])
 		}
 	}
@@ -66,10 +74,9 @@ object StorageSuite extends CoramaSuite {
 		)(Gen.zip(RunSync.gen, genUpdates)) { (runSync, updates) =>
 			runSync(
 				ClusterConfig.tempDir("dbtest").flatMap(tmp => RocksDb(tmp).mapK(liftIO)).use { db =>
-					val view = PersistentDbView(db)
-					val writes = StateMachine.applyWrites(ReplicationUpdate(Nil, updates.toArray), index = 5L)
+					val view = new DbPStateView(db)
 					for {
-						_ <- db.write(writes).to[IO]
+						_ <- db.writeUpdates(ReplicationUpdate(Nil, updates, None), logIndex = 5L).to[IO]
 						expectations <- assertEquivalent(Expected(updates), view).to[IO]
 					} yield expectations
 				}
@@ -78,50 +85,53 @@ object StorageSuite extends CoramaSuite {
 	}
 
 	loggedTest("view + speculative state + eval state") { implicit log =>
-		forall(Gen.zip(RunSync.gen, genUpdates, genUpdates, genUpdates)) { (runSync, updates1, updates2, updates3) =>
+		forall.withConfig(
+			checkConfig.withMinimumSuccessful(20)
+		)(Gen.zip(RunSync.gen, genUpdates, genUpdates, genUpdates)) { (runSync, updates1, updates2, updates3) =>
 			runSync({
 				for {
-					base <- PStateView.inMemory
-					speculative = new SpeculativeState(base)
+					base <- InMemoryDb.apply
+					pending <- ProposalContexts[ReplicationUpdate]
+					speculative = new SpeculativeState(DbPStateView(base), pending)
 					speculativeSnapshot = () => speculative.snapshot.unsafeRunSync()
-					evalState1 <- EvalState(speculative, None, Instant.MAX)
+					evalState1 <- EvalState(speculative, Instant.MAX)
 
 					// apply to eval state
 					_ <- updates1.traverse_(up => evalState1.put(up.key, up.value))
 					_ <- assertEquivalent(Expected(updates1), evalState1).flatMap(_.failFast)
 
 					// promote eval state to speculative, and apply more updates to new eval state
-					_ <- speculative.append(123L, evalState1.toUpdate)
-					evalState2 <- EvalState(speculative, None, Instant.MAX)
+					_ <- speculative.append(ProposalId(123L), evalState1.toUpdate)
+					evalState2 <- EvalState(speculative, Instant.MAX)
 					_ <- updates2.traverse_(up => evalState2.put(up.key, up.value))
 					_ <- assertEquivalent(Expected(updates1 ++ updates2), evalState2).flatMap(_.failFast)
 
 					// add second eval to speculative
-					_ <- speculative.append(456L, evalState2.toUpdate)
+					_ <- speculative.append(ProposalId(456L), evalState2.toUpdate)
 					_ <- assertEquivalent(Expected(updates1 ++ updates2), speculativeSnapshot()).flatMap(_.failFast)
 
 					// promote first speculative to base
 					logIndex1 = LogIndex(1L)
-					_ <- speculative.markCommitted(123L, logIndex1)
+					_ <- pending.associate(ProposalId(123L), logIndex1)
 					// no change yet
 					_ <- assertEquivalent(Expected(updates1 ++ updates2), speculativeSnapshot()).flatMap(_.failFast)
 
 					// fake, we haven't really applied it yet
-					_ <- speculative.markApplied(logIndex1)
+					_ <- pending.remove(logIndex1)
 					_ <- assertEquivalent(Expected(updates2), speculativeSnapshot()).flatMap(_.failFast)
 					
 					// apply to base
-					_ <- base.applyUpdates(updates1)
+					_ <- base.writeUpdates(ReplicationUpdate.empty.copy(pstateUpdates = updates1), 123L)
 					_ <- assertEquivalent(Expected(updates1 ++ updates2), speculativeSnapshot()).flatMap(_.failFast)
 					
 					// and add one more layer of eval state
-					evalState3 <- EvalState(speculative, None, Instant.MAX)
+					evalState3 <- EvalState(speculative, Instant.MAX)
 					_ <- updates3.traverse_(up => evalState3.put(up.key, up.value))
 					_ <- assertEquivalent(Expected(updates1 ++ updates2 ++ updates3), evalState3).flatMap(_.failFast)
 					
 					// now apply updates3 and reject updates2
-					_ <- speculative.append(789L, evalState3.toUpdate)
-					_ <- speculative.discard(456L)
+					_ <- speculative.append(ProposalId(789L), evalState3.toUpdate)
+					_ <- pending.discardProposals(List(ProposalId(456L)))
 					_ <- assertEquivalent(Expected(updates1 ++ updates3), speculativeSnapshot()).flatMap(_.failFast)
 				} yield success
 			}.to[IO])

@@ -31,8 +31,12 @@ object Util {
 		def remapGenericF[B, C](implicit ev: B =:= A): F[C] = (value).asInstanceOf[F[C]]
 	}
 
+	extension[F[_, _], A, B](value: F[A, B]) {
+		def asAnyF2: F[Any, Any] = value.asInstanceOf[F[Any, Any]]
+	}
+
 	extension[F[_, _], M, A](value: F[M, A]) {
-		def asAnyF2: F[M, Any] = value.asInstanceOf[F[M, Any]]
+		def asAnyM: F[M, Any] = value.asInstanceOf[F[M, Any]]
 		def remapGenericF2[B, C](implicit ev: B =:= A): F[M, C] = (value).asInstanceOf[F[M, C]]
 	}
 }

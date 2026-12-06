@@ -24,7 +24,7 @@ object AckLevel {
 /** The ack returns from one depot append, keyed by the topology that produced each.
   */
 final class AckReturns private[corama] (
-	private val values: Map[TopologyId, Any],
+	private val raw: Map[TopologyId, Any],
 	private val topologies: Topologies) {
 
 	def result[S, R](stream: StreamTopology[S, R]): Try[R] = {
@@ -35,7 +35,7 @@ final class AckReturns private[corama] (
 			} else {
 				Failure(Util.err(s"${t.builder.source} was not declared in this depot's topologies"))
 			}
-			any <- values.get(t.builder.id)
+			any <- raw.get(t.builder.id)
 				.toRight(Util.err(s"no result recorded for topology ${t.id}")).toTry
 			value <- Try(any.asInstanceOf[R])
 		} yield value
@@ -63,21 +63,21 @@ final class AckReturns private[corama] (
 		}
 	}
 
-	override def toString: String = s"AckReturns(${values.size})"
+	override def toString: String = s"AckReturns(${raw.size})"
 }
 
 object AckReturns {
 	// TODO: should there be a SerializedAckReturns type so that consumers
 	// don't have to deserialize every topology if they're only interested in one?
 	def codec(topologies: Topologies): Codec[AckReturns] = {
-		Codec.tryVia[AckReturns, List[(Int, Bytes)]] { ackReturns =>
-			ackReturns.values.toList.traverse { (topologyId, value) =>
+		Codec.tryVia[AckReturns, Seq[(Int, Bytes)]] { ackReturns =>
+			ackReturns.raw.toList.traverse { (topologyId, value) =>
 				topologies.get(topologyId).map { t =>
 					(topologyId.value, t.codec.asAnyF.encode(value))
 				}
 			}.get // TODO unsafe
-		} { list =>
-			list.traverse { (key, bytes) =>
+		} { seq =>
+			seq.toList.traverse { (key, bytes) =>
 				val topologyId = TopologyId(key)
 				topologies.get(topologyId).flatMap { t =>
 					t.codec.asAnyF.decode(bytes).map(topologyId -> _)

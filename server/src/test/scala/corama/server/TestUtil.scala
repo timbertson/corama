@@ -20,8 +20,9 @@ import org.scalacheck.Gen
 import weaver.scalacheck.CheckConfig
 import cats.effect.SyncIO
 import flogger.weavercompat.WeaverLogging
+import flogger.SyncLogging
 
-abstract class CoramaSuite extends SimpleIOSuite with Checkers with WeaverLogging {
+abstract class CoramaSuite extends SimpleIOSuite with Checkers with WeaverLogging with SyncLogging {
 	// TODO: more in CI?
 	override def checkConfig: CheckConfig = super.checkConfig
 		.withMinimumSuccessful(50)

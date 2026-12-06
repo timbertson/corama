@@ -1,5 +1,6 @@
 package corama
 
+import corama.error.Util.*
 import scala.collection.mutable
 import cats.syntax.all.*
 import corama.internal.*
@@ -48,17 +49,17 @@ final class TopologyBuilder[S] private[corama] (
 
 final class Topologies {
 	private [corama] var ids = Set.empty[Identity]
-	private var built = List.empty[Topology[?, ?]]
+	private var built = List.empty[Topology[Any, Any]]
 
 	private val builtPstates = ListBuffer.empty[PState]
-	private val builtDepots = ListBuffer.empty[Depot[?]]
-	private val builtQueries = ListBuffer.empty[QueryTopology[?, ?]]
+	private val builtDepots = ListBuffer.empty[Depot[Any]]
+	private val builtQueries = ListBuffer.empty[QueryTopology[Any, Any]]
 
-	def topologies: List[Topology[?, ?]] = built.reverse
+	def topologies: List[Topology[Any, Any]] = built.reverse
 
 	def pstates: Map[PStateId, PState] = builtPstates.map(p => p.id -> p).toMap
-	def depots: Map[DepotId, Depot[?]] = builtDepots.map(d => d.id -> d).toMap
-	def queries: Map[QueryId, QueryTopology[?, ?]] = builtQueries.map(q => q.id -> q).toMap
+	def depots: Map[DepotId, Depot[Any]] = builtDepots.map(d => d.id -> d).toMap
+	def queries: Map[QueryId, QueryTopology[Any, Any]] = builtQueries.map(q => q.id -> q).toMap
 
 	private[corama] def declared(t: Topology[?, ?]): Boolean = built.exists(_ eq t)
 
@@ -96,7 +97,7 @@ final class Topologies {
 
 	def depot[A](name: String, @unused /* TODO */ partitionBy: Any = ())(using codec: Codec[A]): Depot[A] = {
 		val registered = Depot[A](claim(DepotId(name)), codec)
-		builtDepots.append(registered)
+		builtDepots.append(registered.asAnyF)
 		registered
 	}
 
@@ -107,7 +108,7 @@ final class Topologies {
 	)(implicit tagS: Tag[S], tagR: Tag[R], codecS: Codec[S], codecR: Codec[R], pos: SourcePos): QueryTopology[S, R] = {
 		val id = claim(QueryId(name))
 		val result = QueryTopology(id, declare[S, R, QueryContext](id, agg, tagS, tagR, pos)(block))
-		builtQueries.append(result)
+		builtQueries.append(result.asAnyF2)
 		result
 	}
 
@@ -133,7 +134,7 @@ final class Topologies {
 	)(implicit codecS: Codec[S], codecR: Codec[R]): Topology[S, R] = {
 		val b = new TopologyBuilder[S](TopologyId(built.length), source, tagS, pos)
 		val t = Topology[S, R](b, block(b.input), agg, tagR, codecR)
-		built = t :: built
+		built = t.asAnyF2 :: built
 		t
 	}
 }

@@ -18,7 +18,7 @@ import fs2.Stream
 // A mutable snapshot collecting updates (and serving a view), used for a single eval batch
 // Unsafe (mutation), must not be accessed concurrently
 // TODO: should this use Ref[SyncIO] for safety, or are the mutable collections more efficient?
-final class EvalState(base: PStateView, val pendingAck: Option[ServerTask.PendingAck], val deadline: Instant) extends PStateView {
+final class EvalState(base: PStateView, val deadline: Instant) extends PStateView {
 	val outputs = new EvalState.Outputs(Some(deadline))
 	private val depotAppends = new mutable.HashMap[DepotId, mutable.ArrayBuffer[Partitioned[DepotAppend]]]()
 	private val pstateUpdates = new mutable.HashMap[PStateKey, Option[Bytes]]()
@@ -36,20 +36,21 @@ final class EvalState(base: PStateView, val pendingAck: Option[ServerTask.Pendin
 	override def get(key: PStateKey) =
 		pstateUpdates.get(key).fold(base.get(key))(SyncIO.pure)
 
-	override def scanFrom(prefix: PStateKey, start: Option[Bytes]): Stream[SyncIO, Bytes.Value] =
+	override def scanFrom(prefix: PStateKey, start: Option[Bytes]): Stream[SyncIO, Bytes] =
 		PStateView.scanOverlaid(base, pstateUpdates.toMap)(prefix, start)
 
 	def toUpdate: ReplicationUpdate = ReplicationUpdate(
 		depotAppends = depotAppends.toList.map { (id, partitioned) =>
-			DepotAppends(id, partitioned.toArray)
+			DepotAppends(id, partitioned.toSeq)
 		},
-		pstateUpdates = pstateUpdates.map { (k, v) => PStateUpdate(k, v) }.toArray
+		pstateUpdates = pstateUpdates.toSeq.map { (k, v) => PStateUpdate(k, v) },
+		completedOffset = None,
 	)
 }
 
 object EvalState {
-	def apply(speculative: SpeculativeState, pendingAck: Option[ServerTask.PendingAck], deadline: Instant): SyncIO[EvalState] = {
-		speculative.snapshot.map(new EvalState(_, pendingAck, deadline))
+	def apply(speculative: SpeculativeState, deadline: Instant): SyncIO[EvalState] = {
+		speculative.snapshot.map(new EvalState(_, deadline))
 	}
 
 	// effectful outputs which are handled after the data changes are persisted

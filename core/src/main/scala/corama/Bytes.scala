@@ -27,6 +27,7 @@ object Bytes {
 			case _ => false
 		}
 		override def hashCode(): Int = Arrays.hashCode(raw)
+		override def toString(): String = HexString.slowDebug(raw)
 	}
 	
 	object Value {

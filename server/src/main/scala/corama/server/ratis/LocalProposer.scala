@@ -1,13 +1,13 @@
 package corama.server.ratis
 
-import cats.effect.IO
 import corama.Bytes
+import corama.server.ProposalId
 import org.apache.ratis.protocol.*
 import org.apache.ratis.server.RaftServer
 
 import java.nio.ByteBuffer
 import java.util.concurrent.CompletableFuture
-import java.util.concurrent.atomic.AtomicLong
+import cats.effect.SyncIO
 
 // Only the client API makes proposals, but we don't want
 // to propose to an arbitrary server instance. We only want to
@@ -27,20 +27,18 @@ import java.util.concurrent.atomic.AtomicLong
 class LocalProposer(
 	server: RaftServer,
 	groupId: RaftGroupId,
-	clientId: ClientId, // synthetic, unique internal ID
+	val clientId: ClientId, // synthetic, unique internal ID
 ) {
-	private val callIdSeq = new AtomicLong(1)
-
 	// TODO: this waits until the state machine apply has occurred on the leader.
 	// Technically due to our speculative view, we could return as soon as the
 	// proposal has been accepted by a quorum of followers.
 	// Maybe hook into the state machine's applyTransaction
-	def propose(data: Bytes): CompletableFuture[RaftClientReply] = {
+	def propose(id: ProposalId, data: Bytes): CompletableFuture[RaftClientReply] = {
 		val request = RaftClientRequest.newBuilder()
 			.setClientId(clientId)
 			.setServerId(server.getId())
 			.setGroupId(groupId)
-			.setCallId(callIdSeq.getAndIncrement()) // Unique ID per request
+			.setCallId(id.seqNo) // Unique ID per request
 			.setMessage(Message.valueOf(ByteBuffer.wrap(data)))
 			.setType(RaftClientRequest.writeRequestType())
 			.build()
@@ -49,9 +47,9 @@ class LocalProposer(
 }
 
 object LocalProposer {
-	def apply(server: RaftServer, groupId: RaftGroupId): IO[LocalProposer] = {
-		IO(ClientId.randomId()).map { clientId =>
-			new LocalProposer(server, groupId, clientId)
-		}
+	def generateId: SyncIO[ClientId] = SyncIO(ClientId.randomId())
+
+	def apply(server: RaftServer, groupId: RaftGroupId, clientId: ClientId): LocalProposer = {
+		new LocalProposer(server, groupId, clientId)
 	}
 }

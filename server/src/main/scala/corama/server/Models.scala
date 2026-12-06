@@ -37,12 +37,18 @@ object Env {
 	}
 }
 
-case class LogIndex(value: Long)
+case class LogIndex(value: Long) {
+	def next: LogIndex = LogIndex(value + 1)
+}
 object LogIndex {
 	val initial = LogIndex(-1)
-	implicit val ord: Ordering[LogIndex] = Ordering.by(_.value)
+	implicit val ordering: Ordering[LogIndex] = Ordering.by(_.value)
+	implicit val order: Order[LogIndex] = Order.by(_.value)
 	implicit val eq: Eq[LogIndex] = Eq.by(_.value)
 }
+
+// a log index represents a batch of changes, the offset represents a specific append within this index
+case class AppendIndex(index: LogIndex, appendOffset: Int)
 
 // There are `n` tasks in an `n` node setup.
 // Each task is also replicated to 3 nodes (leader + 2)
@@ -55,12 +61,17 @@ object TaskId {
 case class PStateUpdate(key: PStateKey, value: Option[Bytes])
 
 case class DepotAppend(value: Bytes)
-case class DepotAppends(id: DepotId, updates: Array[Partitioned[DepotAppend]])
+case class DepotAppends(id: DepotId, updates: Seq[Partitioned[DepotAppend]])
 
 case class ReplicationUpdate(
-	depotAppends: List[DepotAppends],
-	pstateUpdates: Array[PStateUpdate],
+	depotAppends: Seq[DepotAppends],
+	pstateUpdates: Seq[PStateUpdate],
+	completedOffset: Option[LogIndex]
 )
+
+object ReplicationUpdate {
+	val empty = ReplicationUpdate(Nil, Nil, None)
+}
 
 // EvalId is dynamically minted each time we perform a fanout
 case class EvalId(id: Long) extends HexId {
@@ -72,3 +83,5 @@ object EvalId {
 }
 
 case class Partitioned[A](partition: PartitionId, value: A)
+
+case class Indexed[A](logIndex: LogIndex, value: A)

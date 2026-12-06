@@ -14,17 +14,17 @@ import corama.QueryId
 // resolves topologies, partitions & inputs.
 // Used by both InstanceController & APIController
 class RequestResolver(config: ClusterConfig, topologies: Topologies) {
-	def resolveAppend(request: AppendRequest): Try[Partitioned[TaskCommand.Append[?]]] = {
+	def resolveAppend(request: AppendRequest): Try[Partitioned[ServerTask.Append[?]]] = {
 		val depotId = DepotId(request.depot)
 		for {
 				depot <- topologies.depots.get(depotId).toRight(Util.err("No such depot")).toTry
 				bytes = request.value.toByteArray
 				decoded <- Encoded.fromBytes(bytes)(using depot.codec)
 				partition = getPartition(request.partition, decoded)
-		} yield Partitioned(partition, TaskCommand.Append(depot, partition, decoded, AckLevel.Ack)) // TODO parse ack level
+		} yield Partitioned(partition, ServerTask.Append(depot, partition, decoded, AckLevel.Ack, waiter = None)) // TODO parse ack level
 	}
 
-	def resolveQuery(request: QueryRequest): Try[Partitioned[TaskCommand.Query[?, ?]]] = {
+	def resolveQuery(request: QueryRequest): Try[Partitioned[ServerTask.Query[Any, Any]]] = {
 		// TODO: we assume we're partitionin on input, use the first partition step in the topology
 		// or default to a random partition in the current task.
 
@@ -34,7 +34,7 @@ class RequestResolver(config: ClusterConfig, topologies: Topologies) {
 			bytes = request.value.toByteArray
 			decoded <- Encoded.fromBytes(bytes)(using query.topology.builder.input.codec)
 			partition = getPartition(request.partition, decoded)
-		} yield Partitioned(partition, TaskCommand.Query(query, partition, decoded))
+		} yield Partitioned(partition, ServerTask.Query(query, partition, decoded, reply = None))
 	}
 	
 	// TODO: no need to decode in ApiController if we received an explicit partition

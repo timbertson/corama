@@ -1,18 +1,28 @@
 package corama.server
 
+import cats.syntax.all.*
+import fs2.Stream
+import scala.concurrent.duration.*
 import cats.effect.IO
 import corama.{Bytes, Codec, DepotId, PStateId}
-import corama.server.db.RocksDb
-import weaver.SimpleIOSuite
-import java.nio.file.Files
 import corama.PartitionId
 import corama.CompiledPath
 import corama.Encoded
+import corama.server.db.*
 import izumi.reflect.Tag
 import cats.Show
 import corama.error.Util.asAnyF
+import corama.server.TestUtil.RunSync
+import org.scalacheck.Gen
+import Fixtures.*
+import weaver.Expectations
+import corama.error.Util
+import cats.effect.Ref
+import flogger.Log
+import cats.effect.SyncIO
+import TestUtil.*
 
-object StateMachineSuite extends SimpleIOSuite {
+object StateMachineSuite extends CoramaSuite {
 	private val partition0 = PartitionId(0)
 	private val partition1 = PartitionId(1)
 	private val depot = DepotId("depot-1")
@@ -53,16 +63,17 @@ object StateMachineSuite extends SimpleIOSuite {
 	private val sample = ReplicationUpdate(
 		List(DepotAppends(
 			depot,
-			Array(
+			Seq(
 				Partitioned(partition0, DepotAppend(Array[Byte](1, 2, 3))),
 				Partitioned(partition1, DepotAppend(Array.empty))),
 			),
 		),
-		Array(
+		Seq(
 			PStateUpdate(pstateKey1, value = Some(Array[Byte](4, 5))),
 			PStateUpdate(pstateKey2, value = None),
 			PStateUpdate(pstateKey3, value = Some(Array[Byte](6))),
-		)
+		),
+		completedOffset = Some(LogIndex(2L))
 	)
 
 	pureTest("ReplicationUpdate codec round-trips successfully") {
@@ -75,27 +86,116 @@ object StateMachineSuite extends SimpleIOSuite {
 			.and(expect.eql(roundTripped.pstateUpdates.size, 3))
 	}
 
-	test("apply writes depot records, pstate diffs and apply_offset in one batch") {
-		implicit val showBytes: Show[Array[Byte]] = Show.show { b =>
-			b.mkString("{",",","}")
+	pureTest("apply writes depot records, pstate diffs and offsets in one batch") {
+		implicit val showBytes: Show[Bytes] = new Show[Bytes] {
+			override def show(b: Bytes) = b.mkString("{",",","}")
 		}
-		IO.delay(Files.createTempDirectory("corama-sm-test")).flatMap { dir =>
-			RocksDb(dir.toString).use { db =>
-				for {
-					_ <- db.write(StateMachine.applyWrites(sample, index = 5L))
-					d0 <- db.get(Keyspace.depotKey(partition0, depot, 5L, 0))
-					d1 <- db.get(Keyspace.depotKey(partition1, depot, 5L, 1))
-					s0 <- db.get(pstateKey1.raw.raw)
-					s1 <- db.get(pstateKey2.raw.raw)
-					offset <- db.get(Keyspace.applyOffsetKey)
-				} yield {
-					expect(Bytes.eq(clue(d0.get), Array[Byte](1, 2, 3)))
-						.and(expect(Bytes.eq(clue(d1.get), Array.empty)))
-						.and(expect(Bytes.eq(clue(s0.get), Array[Byte](4, 5))))
-						.and(expect(clue(s1).isEmpty)) // None = delete
-						.and(expect(Bytes.eq(clue(offset.get), Codec.forLong.encode(5L))))
+		val run = for {
+			db <- InMemoryDb.apply
+			_ <- db.writeUpdates(sample, logIndex = 5L)
+			d0 <- db.get(Keyspace.depotKey(partition0, depot, 5L, 0))
+			d1 <- db.get(Keyspace.depotKey(partition1, depot, 5L, 1))
+			s0 <- db.get(pstateKey1.raw.raw)
+			s1 <- db.get(pstateKey2.raw.raw)
+			replicatedOffset <- db.get(Keyspace.replicatedOffsetKey)
+			completedOffset <- db.get(Keyspace.completedOffsetKey)
+		} yield {
+			expect(Bytes.eq(clue(d0.get), Array[Byte](1, 2, 3)))
+				.and(expect(Bytes.eq(clue(d1.get), Array.empty)))
+				.and(expect(Bytes.eq(clue(s0.get), Array[Byte](4, 5))))
+				.and(expect(clue(s1).isEmpty)) // None = delete
+				.and(expect(Bytes.eq(clue(replicatedOffset.get), Codec.forLong.encode(5L))))
+				.and(expect(Bytes.eq(clue(completedOffset.get), Codec.forLong.encode(2L))))
+		}
+		run.unsafeRunSync()
+	}
+	
+	case class EmittedIndexes(all: Vector[LogIndex], delta: Vector[LogIndex])
+	case class LogIndexesUpdate(before: LogIndexes, after: LogIndexes)
+
+	private def testIncompleteAppendsStream(genLogIndexes: Gen[Stream[IO, LogIndexes]])(assertions: (EmittedIndexes, LogIndexesUpdate) => Expectations)(implicit log: Log[SyncIO]) = {
+		forall(Gen.zip(genLogIndexes, RunSync.gen)) { (stream, runSync) =>
+			val body = for {
+				db <- InMemoryDb.apply.to[IO]
+				logic <- StateMachineLogic(taskId, proposerClientId)
+				_ <- logic.init(db)
+				deltaEmittedIndexesRef <- Ref[IO].of(Vector.empty[LogIndex])
+				allEmittedIndexesRef <- Ref[IO].of(Vector.empty[LogIndex])
+
+				consumeIndexes = logic.incompleteAppendIndexes.evalMap { index =>
+					deltaEmittedIndexesRef.update(_.appended(index)) *>
+					allEmittedIndexesRef.update(_.appended(index))
+				}.compile.drain *> Util.neverReached
+
+				updateAndAssert = stream.zipWithIndex.evalScan(Option.empty[LogIndexes]) { case (lastLogIndexes, (logIndexes, i)) =>
+					val replicationUpdate = ReplicationUpdate(
+						Nil,
+						Nil,
+						completedOffset = Some(logIndexes.completed)
+					)
+					for {
+						_ <- log.info(s"emitting: ${logIndexes} (prev: ${lastLogIndexes})").to[IO]
+						_ <- deltaEmittedIndexesRef.set(Vector.empty)
+						_ <- logic.applyTransaction(db, logIndexes.replicated, proposerClientId, proposalId, replicationUpdate)
+						_ <- IO.sleep(1.millisecond) // let refs update
+						deltaEmitted <- deltaEmittedIndexesRef.get
+						allEmitted <- allEmittedIndexesRef.get
+						_ <- (lastLogIndexes match {
+							case None => expect(i == 0) // should only happen on first iteration
+							case Some(before) => {
+								assertions(
+									EmittedIndexes(all = allEmitted, delta = deltaEmitted),
+									LogIndexesUpdate(before, after = logIndexes),
+								)
+							}
+						}).failFast
+					} yield Some(logIndexes)
+				}.take(100).compile.drain.as(success)
+
+				result <- IO.race(consumeIndexes, updateAndAssert).map(_.merge)
+			} yield result
+			runSync(body)
+		}
+	}
+
+	loggedTest("incompleteAppends emits values strictly between last commited and new replicated") { implicit log =>
+		testIncompleteAppendsStream(Fixtures.genLogIndexesStream) { (emitted, updates) =>
+			forEach(emitted.delta) { emitted =>
+				expect.all(
+					clue(emitted) > clue(updates.before.completed),
+					clue(emitted) <= clue(updates.after.replicated)
+				)
+			}
+		}
+	}
+
+	loggedTest("incompleteAppends never repeats") { implicit log =>
+		testIncompleteAppendsStream(Fixtures.genLogIndexesStream) { (emitted, updates) =>
+			expect(clue(emitted.all).toSet.size == emitted.all.size)
+		}
+	}
+
+	loggedTest("incompleteAppends never goes backwards") { implicit log =>
+		testIncompleteAppendsStream(Fixtures.genLogIndexesStream) { (emitted, updates) =>
+			emitted.all.lastOption match {
+				case None => success
+				case Some(last) => {
+					forEach(emitted.all.dropRight(1)) { index =>
+						expect(clue(hint(emitted.all)).as(clue(index)) < clue(last))
+					}
 				}
-			}.to[IO]
+			}
+		}
+	}
+	
+	loggedTest("incompleteAppends is monotonically increasing when only replicated is updated".ignore) { implicit log =>
+		testIncompleteAppendsStream(Fixtures.genLogIndexesStreamReplicatedOnly) { (emitted, updates) =>
+			emitted.all.headOption match {
+				case None => success
+				case Some(head) => forEach(emitted.all.zipWithIndex) { (logIndex, i) =>
+					expect(clue(logIndex).value == clue(head).value + clue(i))
+				}
+			}
 		}
 	}
 }

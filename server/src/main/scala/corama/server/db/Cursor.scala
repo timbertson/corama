@@ -1,4 +1,4 @@
-package corama.server.db
+/* package corama.server.db
 
 import cats.effect.*
 import cats.implicits.*
@@ -104,3 +104,4 @@ object SetKey {
 		override def encode(k: Int) = Codec.forInt.encode(k)
 	}
 }
+ */

@@ -1,36 +1,24 @@
 package corama.server
 
 import cats.effect.IO
+import cats.effect.SyncIO
 import cats.effect.kernel.Ref
 import cats.effect.std.Queue
 import corama.InstanceId
-import fs2.Stream
-import flogger.{Log, IOLogging}
-import cats.effect.SyncIO
 import corama.error.ApiError
-
+import flogger.IOLogging
+import flogger.Log
+import fs2.Stream
 
 trait RepLog {
-	// Waits until proposal has been sent, caller must await proposal.committed
-	// TODO: can/should we pipeline, to allow multiple
-	def submit(update: ReplicationUpdate): IO[Proposal]
-
-	def appliedOffsets: Stream[IO, LogIndex]
-}
-
-trait Proposal {
-	def committed: IO[LogIndex]
-}
-
-object Proposal {
-	def completedNow(index: LogIndex): Proposal = new Proposal { val committed = IO.pure(index) }
-	def apply(whenCommitted: IO[LogIndex]): Proposal = new Proposal { def committed = whenCommitted }
+	def submit(id: ProposalId, update: ReplicationUpdate): IO[PendingProposal]
 }
 
 /** The in-memory backend: propose appends to a `Ref`-held log and completes
 	* once committed.
 	* TODO: should onApply be a hook, or bake it into an in-memory version
 	* of pstate/dpots?
+	* TODO: implement InMemoryStateMachine + db
 	*/
 final class InMemoryRepLog(
 	instanceId: InstanceId,
@@ -50,14 +38,14 @@ final class InMemoryRepLog(
 
 	// TODO: reuse OpenBatch handling from ratis backend
 	// TODO: the returned proposal is always already completed
-	def submit(update: ReplicationUpdate): IO[Proposal] = {
+	def submit(id: ProposalId, update: ReplicationUpdate): IO[PendingProposal] = {
 		for {
 			_ <- requireLeader
 			entries <- log.get
 			index = LogIndex(entries.size)
 			_ <- log.update(_.appended(index -> update))
 			_ <- pendingApply.offer(index -> update)
-		} yield Proposal.completedNow(index)
+		} yield new PendingProposal(id, IO.pure(Right(index)))
 	}
 
 	def applyLoop: IO[Nothing] = pendingApply.take.flatMap { (index, update) =>

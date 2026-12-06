@@ -2,6 +2,8 @@ package corama.server.ratis
 
 import corama.api.rpc
 import corama.server.IOMap
+import corama.server.ratis.RatisStateMachine
+import corama.server.db.DbPStateView
 import corama.*
 import corama.server.*
 import cats.effect.IO
@@ -27,6 +29,7 @@ import corama.ActiveResource
 import cats.data.NonEmptyList
 import corama.error.Util
 import cats.effect.SyncIO
+import cats.effect.unsafe.IORuntime
 
 trait Server {
 	def instanceId: InstanceId
@@ -55,11 +58,12 @@ object Server extends IOLogging {
 				props
 			}
 
-			stateMachines <- Resource.eval {
-				instance.tasks.traverse { task =>
-					StateMachine(task).map(sm => (config.groupId(task), sm))
+			proposerId = LocalProposer.generateId.unsafeRunSync()
+			stateMachines <- Resource.eval(instance.tasks.traverse { task =>
+				StateMachineLogic(task, proposerId).map { logic =>
+					(config.groupId(task), new RatisStateMachine(logic, IORuntime.global))
 				}
-			}
+			})
 			stateMachineMap = IOMap(stateMachines)
 			server <- Resource.fromAutoCloseable(IO(RaftServer.newBuilder()
 				.setServerId(instance.peerId)
@@ -83,19 +87,24 @@ object Server extends IOLogging {
 				val groupId = config.groupId(taskId)
 				ActiveResource(for {
 					stateMachine <- Resource.eval(IO.fromEither(stateMachineMap.get(groupId)))
-					speculativeState = new SpeculativeState(StateMachine.view(stateMachine))
-					proposer <- Resource.eval(LocalProposer(server, groupId))
+					speculativeState = new SpeculativeState(
+						new DbPStateView(stateMachine.db),
+						stateMachine.viewContexts
+					)
+					proposer = LocalProposer(server, groupId, proposerId)
 					(serverTask, bg) <- ServerTask.resource(
 						instance.id,
 						taskId,
-						topologies,
-						clusterClient,
-						new RatisRepLog(proposer, stateMachine),
-						speculativeState,
 						config,
+						clusterClient,
+						topologies,
+
+						// state
+						speculativeState,
+						new RatisRepLog(proposer),
+						stateMachine,
 						new RatisTaskLeadership(taskId, server.getDivision(config.groupId(taskId))),
 						incomingEvalRouter,
-						maxInFlight = 10
 					).resource
 				} yield (
 					(taskId, serverTask), // serverTask KV
@@ -164,20 +173,25 @@ object Server extends IOLogging {
 			taskResources <- instance.tasks.traverse { taskId =>
 				for {
 					pstate <- Resource.eval(PStateView.inMemory.to[IO])
-					speculativeState = new SpeculativeState(pstate)
+					pendingWrites <- Resource.eval(ProposalContexts[ReplicationUpdate].to[IO])
+					speculativeState = new SpeculativeState(pstate, pendingWrites)
+					proposerId = LocalProposer.generateId.unsafeRunSync()
+					stateMachine <- Resource.eval(StateMachine.inMemory(taskId, proposerId))
 					group <- Resource.eval(InMemoryGroup(config, taskId))
 					replog <- Resource.eval(RepLog.inMemory(instance.id, group))
 					(serverTask, bg) <- ServerTask.resource(
 						instance.id,
 						taskId,
-						topologies,
-						clusterClient,
-						replog,
-						speculativeState,
 						config,
+						clusterClient,
+						topologies,
+
+						speculativeState,
+						replog,
+						stateMachine,
+						
 						group.leadership(instance.id),
 						incomingEvalRouter,
-						maxInFlight = 10
 					).resource
 				} yield (
 					(taskId, serverTask), // serverTask KV

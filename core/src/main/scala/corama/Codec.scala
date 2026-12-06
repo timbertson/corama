@@ -117,25 +117,35 @@ object Codec {
 
 	implicit def forSet[A](implicit c: Codec[A]): Codec[Set[A]] = new Codec {
 		def decode(bytes: Bytes) = forList[A].decode(bytes).map(_.toSet)
-		def encode(a: Set[A]): Bytes = forList[A].encode(a.toList)
+		def encode(a: Set[A]): Bytes = forSeq[A].encode(a.toSeq)
 	}
+
+	implicit def forSeq[A](implicit c: Codec[A]): Codec[Seq[A]] = new Codec {
+		def decode(bytes: Bytes) = decodeList(bytes)
+
+		def encode(a: Seq[A]): Bytes = encodeSeq(a)
+	}
+	
+	private def decodeList[A](bytes: Bytes)(using c: Codec[A]) =
+		Try(corama.api.rpc.RepeatedBytes.parseFrom(bytes)).flatMap(_.value.toList.traverse(b => c.decode(b.toByteArray())))
+
+	private def encodeSeq[A](a: Seq[A])(using c: Codec[A]) =
+		corama.api.rpc.RepeatedBytes.of(a.map(i => ByteString.copyFrom(c.encode(i)))).toByteArray
 
 	implicit def forList[A](implicit c: Codec[A]): Codec[List[A]] = new Codec {
-		def decode(bytes: Bytes) =
-			Try(corama.api.rpc.RepeatedBytes.parseFrom(bytes)).flatMap(_.value.toList.traverse(b => c.decode(b.toByteArray())))
+		def decode(bytes: Bytes) = decodeList(bytes)
 
-		def encode(a: List[A]): Bytes =
-			corama.api.rpc.RepeatedBytes.of(a.map(i => ByteString.copyFrom(c.encode(i)))).toByteArray
+		def encode(a: List[A]): Bytes = encodeSeq(a)
 	}
 
-	// TODO array is used for internal RPC, make sure it's not doing unnecessary conversions
-	implicit def forArray[A : ClassTag](implicit c: Codec[A]): Codec[Array[A]] = new Codec {
-		def decode(bytes: Bytes) = forList[A].decode(bytes).map(_.toArray)
-		def encode(a: Array[A]): Bytes = forList[A].encode(a.toList)
-	}
+	// // TODO array is used for internal RPC, make sure it's not doing unnecessary conversions
+	// implicit def forArray[A : ClassTag](implicit c: Codec[A]): Codec[Array[A]] = new Codec {
+	// 	def decode(bytes: Bytes) = forList[A].decode(bytes).map(_.toArray)
+	// 	def encode(a: Array[A]): Bytes = forList[A].encode(a.toList)
+	// }
 
 	implicit def forMap[K : Codec, V: Codec]: Codec[Map[K, V]] =
-		via[Map[K,V], List[(K, V)]](_.toList)(_.toMap)
+		via[Map[K,V], Seq[(K, V)]](_.toList)(_.toMap)
 
 	implicit def forOption[A](implicit c: Codec[A]): Codec[Option[A]] = new Codec[Option[A]] {
 		def encode(a: Option[A]) = a.fold(Array.empty[Byte])(a => Array(zeroByte).appendedAll(c.encode(a)))
@@ -164,6 +174,22 @@ object Codec {
 					b <- B.decode(bb)
 				} yield (a,b)
 				case other => Failure(err(s"Expected 2 items, got ${other.size}"))
+			}
+		}
+	}
+
+	implicit def forTuple3[A, B, C](implicit A: Codec[A], B: Codec[B], C: Codec[C]): Codec[(A,B,C)] = new Codec {
+		def encode(t: (A, B, C)): Bytes =
+			forList[Bytes].encode(List(A.encode(t._1), B.encode(t._2), C.encode(t._3)))
+		
+		def decode(bytes: Bytes): Try[(A, B, C)] = {
+			forList[Bytes].decode(bytes).flatMap {
+				case List(ab, bb, cb) => for {
+					a <- A.decode(ab)
+					b <- B.decode(bb)
+					c <- C.decode(cb)
+				} yield (a,b,c)
+				case other => Failure(err(s"Expected 3 items, got ${other.size}"))
 			}
 		}
 	}

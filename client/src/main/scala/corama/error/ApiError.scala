@@ -17,7 +17,7 @@ type ApiError = TaggedError[ErrorTag]
 
 object ApiError {
 	import ErrorTag._
-	private def apply(tag: ErrorTag) = TaggedError(tag, tag)
+	def apply(tag: ErrorTag) = TaggedError(tag, tag)
 	def notLeader(leader: Option[InstanceId]) = apply(NotLeader(leader))
 	def notFound(msg: String) = TaggedError(s"Not found: $msg", NotFound)
 	val timeout = apply(Timeout)

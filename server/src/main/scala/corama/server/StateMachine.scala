@@ -1,130 +1,168 @@
 package corama.server
 
-import cats.syntax.all.*
-import corama.{Bytes, Codec, DepotId}
-import corama.server.db.RocksDb
-import org.apache.ratis.protocol.{Message, RaftGroupId}
-import org.apache.ratis.server.RaftServer
-import org.apache.ratis.server.storage.RaftStorage
-import org.apache.ratis.statemachine.{StateMachineStorage, TransactionContext}
-import org.apache.ratis.statemachine.impl.{BaseStateMachine, SimpleStateMachineStorage}
-import java.io.File
-import java.nio.ByteBuffer
-import java.util.concurrent.CompletableFuture
-import scala.util.{Failure, Success}
+import fs2.Stream
 import cats.effect.SyncIO
-import corama.PartitionId
-import fs2.concurrent.SignallingRef
 import cats.effect.IO
-import cats.effect.unsafe.IORuntime
+import cats.syntax.all.*
+import corama.Bytes
+import corama.Codec
 import corama.server.*
+import corama.server.db.*
+import org.apache.ratis.protocol.ClientId
 
-object Keyspace {
-	private val Depot = 'D'.toByte
-	private [corama] val PStateKv = 'K'.toByte
-	private [corama] val PStateSet = 'S'.toByte
-	private val Meta = 'M'.toByte
+import corama.server.ServerTask.AppendWaiters
+import fs2.concurrent.SignallingRef
 
-	private def lenPrefixed(s: String): Bytes = {
-		val raw = Codec.forString.encode(s)
-		Codec.forInt.encode(raw.length) ++ raw
-	}
+trait StateMachine {
+	val base: StateMachineLogic
+	def db: Db
+	val waiterContexts: ProposalContexts[AppendWaiters] = base.waiterContexts
+	val viewContexts: ProposalContexts[ReplicationUpdate] = base.viewContexts
+	val offsetTracker: OffsetTracker = base.offsetTracker
 
-	private def metaKey(name: String): Bytes = Array(Meta) ++ lenPrefixed(name)
-
-	/** One depot key per appended record. A single replog entry may append several
-		* records to the same depot; they get successive `sub` indices, so scanning the
-		* prefix by (index, sub) yields append order
-		*/
-	def depotKey(partition: PartitionId, id: DepotId, index: Long, sub: Int): Bytes =
-		Array(Depot) ++ Codec.forInt.encode(partition.id) ++ lenPrefixed(id.value) ++ Codec.forLong.encode(index) ++ Codec.forInt.encode(sub)
-
-	// def pstateKey(id: PStateId, key: Bytes): Bytes =
-	// 	Array(PState) ++ lenPrefixed(id.value) ++ key
-
-	val applyOffsetKey: Bytes = metaKey("apply_offset")
-}
-
-/** The Raft log is the replog and applying it materializes the external views.
-	* Apply is idempotent by key, so replaying uncommitted entries after a
-	* crash is fine.
-	*/
-class StateMachine(task: TaskId, val appliedOffsets: SignallingRef[IO, LogIndex], ioRuntime: IORuntime) extends BaseStateMachine {
-	private val storage = new SimpleStateMachineStorage()
-	private var db: Option[RocksDb] = None
-	private var release: Option[SyncIO[Unit]] = None
-
-	// private var db: Option[RocksDb] = None
-
-	private[corama] def rocks: RocksDb = db.getOrElse(throw new IllegalStateException("StateMachine not initialized"))
-
-	override def initialize(server: RaftServer, group: RaftGroupId, raftStorage: RaftStorage): Unit = {
-		super.initialize(server, group, raftStorage)
-		storage.init(raftStorage)
-		val dir = new File(raftStorage.getStorageDir().getStateMachineDir(), s"db-${task.id}")
-		val (db, release) = RocksDb(dir.getPath()).allocated.unsafeRunSync()
-		this.db = Some(db)
-		this.release = Some(release)
-	}
-
-	override def getStateMachineStorage(): StateMachineStorage = storage
-
-	override def close(): Unit = {
-		release.foreach(_.unsafeRunSync())
-		db = None
-		release = None
-	}
-
-	override def query(request: Message): CompletableFuture[Message] = {
-		if (request.size() === 0) {
-			// used for initializing group membership
-			CompletableFuture.completedFuture(Message.EMPTY)
-		} else {
-			// TODO: linearizable reads need readIndex; this reads local state.
-			val offset = rocks.get(Keyspace.applyOffsetKey).unsafeRunSync()
-				.flatMap(Codec.forLong.decode(_).toOption)
-				.getOrElse(0L)
-
-			val result = Message.valueOf(ByteBuffer.wrap(Codec.forLong.encode(offset)))
-			CompletableFuture.completedFuture(result)
-		}
-	}
-
-	override def applyTransaction(trx: TransactionContext): CompletableFuture[Message] = {
-		val entry = trx.getLogEntry
-		try {
-			val update = ServerCodecs.replicationUpdate.decode(entry.getStateMachineLogEntry.getLogData.toByteArray) match {
-				case Success(update) => update
-				case Failure(e) => throw new RuntimeException(s"Failed to decode ReplicationUpdate at log index ${entry.getIndex}", e)
-			}
-			// TODO: why is this a future if we're writing sync?
-			val rawIndex = entry.getIndex()
-			rocks.write(StateMachine.applyWrites(update, rawIndex)).unsafeRunSync()
-			updateLastAppliedTermIndex(entry.getTerm(), rawIndex)
-			appliedOffsets.set(LogIndex(rawIndex)).as(Message.EMPTY).unsafeToCompletableFuture()(using ioRuntime)
-		} catch {
-			case e: Exception => CompletableFuture.failedFuture(e)
-		}
-	}
+	// infinite stream of appends which are persisted but not yet evaluated
+	def incompleteAppends: Stream[IO, Indexed[List[DepotAppends]]] = base.incompleteAppends(db)
 }
 
 object StateMachine {
-	def apply(task: TaskId) = {
-		for {
-			appliedOffsets <- SignallingRef.of[IO, LogIndex](LogIndex.initial)
-		} yield new StateMachine(task, appliedOffsets, IORuntime.global)
+	def inMemory(taskId: TaskId, proposerClientId: ClientId): IO[InMemoryStateMachine] = {
+		InMemoryDb.apply.to[IO].flatMap { db =>
+			StateMachineLogic(taskId, proposerClientId).map(new InMemoryStateMachine(db, _))
+		}
 	}
 
-	private[server] def applyWrites(update: ReplicationUpdate, index: Long): Vector[(Bytes, Option[Bytes])] = {
-		val depotWrites = update.depotAppends.flatMap { case DepotAppends(id, appends) =>
-			appends.zipWithIndex.map { case (Partitioned(partitionId, DepotAppend(value)), sub) =>
-				Keyspace.depotKey(partitionId, id, index, sub) -> Some(value)
+	class InMemoryStateMachine(val db: Db, val base: StateMachineLogic) extends StateMachine
+}
+
+class StateMachineLogic(
+	val task: TaskId,
+	val proposerClientId: ClientId,
+	val waiterContexts: ProposalContexts[ServerTask.AppendWaiters],
+	val viewContexts: ProposalContexts[ReplicationUpdate],
+	val offsetTracker: OffsetTracker,
+	val completed: SignallingRef[IO, LogIndex],
+	val replicated: SignallingRef[IO, LogIndex],
+) {
+	// infinite stream of appends which are replicated but not yet completed
+	// (fully evaluated). The timeline is:
+	// --------- |completed|----------|replicated|( ... proposed)
+	// Every emitted item has index > completed and <= replicated
+	def incompleteAppendIndexes: Stream[IO, LogIndex] = {
+
+		Stream.eval(completed.get).flatMap { initialCompleted =>
+			// TODO: is there something more efficient than unfoldEval?
+			Stream.unfoldEval(initialCompleted) { (lastComplete) =>
+				emitWhenIncomplete(lastComplete.next).map { emitted => Some((emitted, emitted)) }
 			}
 		}
-		val pstateWrites = update.pstateUpdates.map(up => up.key.raw.raw -> up.value)
-		val meta = Keyspace.applyOffsetKey -> Some(Codec.forLong.encode(index))
-		(depotWrites ++ pstateWrites).toVector :+ meta
 	}
 
-	def view(sm: StateMachine): PStateView = new PersistentDbView(sm.rocks)
+	def incompleteAppends(db: Db): Stream[IO, Indexed[List[DepotAppends]]] = {
+		incompleteAppendIndexes.evalMap { index =>
+			// TODO: extract all appends for a given log index...
+			IO.pure(Indexed(index, Nil))
+		}
+	}
+
+	private def emitWhenIncomplete(candidate: LogIndex): IO[LogIndex] = {
+		replicated.get.flatMap { currentReplicated =>
+			if (currentReplicated < candidate) {
+				// wait for replication to advance up to (or past) candidate
+				replicated.waitUntil(_ >= candidate) *> emitWhenIncomplete(candidate)
+			} else {
+				completed.get.flatMap { currentCompleted =>
+					if (candidate <= currentCompleted) {
+						// we fell behind completed, advance to completed+1
+						emitWhenIncomplete(currentCompleted.next)
+					} else {
+						// TODO: emit many at a time? We should be careful that
+						// we still skip if we fall behind completed
+						IO.pure(candidate)
+					}
+				}
+			}
+		}
+	}
+
+	// def query(db: Db, request: Message): CompletableFuture[Message] = {
+	// 	if (request.size() === 0) {
+	// 		// used for initializing group membership
+	// 		CompletableFuture.completedFuture(Message.EMPTY)
+	// 	} else {
+	// 		// TODO: linearizable reads need readIndex; this reads local state.
+	// 		val offset = db.get(Keyspace.replicatedOffsetKey).unsafeRunSync()
+	// 			.flatMap(Codec.forLong.decode(_).toOption)
+	// 			.getOrElse(0L)
+
+	// 		val result = Message.valueOf(ByteBuffer.wrap(Codec.forLong.encode(offset)))
+	// 		CompletableFuture.completedFuture(result)
+	// 	}
+	// }
+
+	def init(db: Db): IO[Unit] = {
+		for {
+			completedIndex <- offsetAt(db, Keyspace.completedOffsetKey).to[IO]
+			replicatedIndex <- offsetAt(db, Keyspace.replicatedOffsetKey).to[IO]
+			_ <- offsetTracker.replace(OffsetState.from(completedIndex.value)).to[IO]
+			_ <- replicated.set(replicatedIndex)
+			_ <- completed.set(completedIndex)
+		} yield ()
+	}
+
+	private def offsetAt(db: Db, key: Bytes): SyncIO[LogIndex] = {
+		db.get(key).map { maybeBytes =>
+			LogIndex(maybeBytes.flatMap(Codec.forLong.decode(_).toOption)
+				.getOrElse(0L))
+		}
+	}
+
+	def notifyNotLeader(ids: Seq[ProposalId]): SyncIO[Unit] = {
+		waiterContexts.discardProposals(ids) *>
+		viewContexts.discardProposals(ids)
+	}
+
+	def applyTransaction(
+		db: Db,
+		logIndex: LogIndex,
+		requestClientId: ClientId,
+		proposalId: ProposalId,
+		update: ReplicationUpdate
+	): IO[Unit] = {
+		val sync = for {
+			_ <- db.writeUpdates(update, logIndex.value)
+
+			// view proposals: no need for log index, only local proposals exist
+			// append proposals: associate with log index because evaluation is driven
+			// by stored results, which only contain index (not client request)
+			_ <- if (proposerClientId == requestClientId) {
+				viewContexts.discardUpToIncluding(proposalId) *>
+				waiterContexts.associate(proposalId, logIndex)
+			} else (SyncIO.unit)
+		} yield ()
+		sync.to[IO] *> {
+			// update indexes
+			replicated.set(logIndex) *>
+			update.completedOffset.traverse_(completed.set)
+		}
+	}
+}
+
+object StateMachineLogic {
+	def apply(taskId: TaskId, proposerClientId: ClientId): IO[StateMachineLogic] = {
+		for {
+			waiterContexts <- ProposalContexts[ServerTask.AppendWaiters].to[IO]
+			viewContexts <- ProposalContexts[ReplicationUpdate].to[IO]
+			offsetTracker <- OffsetTracker.apply.to[IO]
+			replicated <- SignallingRef[IO].of(LogIndex.initial)
+			completed <- SignallingRef[IO].of(LogIndex.initial)
+		} yield new StateMachineLogic(
+			taskId,
+			proposerClientId,
+			waiterContexts,
+			viewContexts,
+			offsetTracker,
+			replicated,
+			completed
+		)
+	}
 }
