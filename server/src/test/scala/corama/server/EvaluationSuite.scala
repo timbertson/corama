@@ -8,7 +8,7 @@ import cats.data.NonEmptyList
 import corama.*
 
 object EvaluationSuite extends CoramaSuite {
-	import Fixtures.*
+	import server.Fixtures.*
 	import Evaluation.*
 	import TestUtil.*
 

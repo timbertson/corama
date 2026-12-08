@@ -272,5 +272,14 @@ sealed trait PublicIdentity extends Identity {
 }
 
 case class PStateId(value: String) extends Identity
+object PStateId {
+	implicit val codec: Codec[PStateId] = Codec.via[PStateId, String](_.value)(PStateId.apply)
+}
+
 case class DepotId(value: String) extends PublicIdentity
+object DepotId {
+	implicit val codec: Codec[DepotId] = Codec.via[DepotId, String](_.value)(DepotId.apply)
+}
+
 case class QueryId(value: String) extends PublicIdentity
+

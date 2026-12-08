@@ -13,6 +13,7 @@ case class PartitionId(id: Int)
 object PartitionId {
 	implicit val eq: Eq[PartitionId] = Eq.fromUniversalEquals
 	implicit val ord: Order[PartitionId] = Order.by(_.id)
+	implicit val codec: Codec[PartitionId] = Codec.via[PartitionId, Short](_.id.toShort)(PartitionId.apply)
 }
 
 case class InstanceId(id: String)

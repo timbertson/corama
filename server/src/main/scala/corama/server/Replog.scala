@@ -1,5 +1,7 @@
 package corama.server
 
+import cats.syntax.all.*
+import awry.syntax.*
 import cats.effect.IO
 import cats.effect.SyncIO
 import cats.effect.kernel.Ref
@@ -27,25 +29,28 @@ final class InMemoryRepLog(
 	applyDelay: IO[Unit],
 	pendingApply: Queue[IO, (LogIndex, ReplicationUpdate)],
 	appliedOffsetsQueue: Queue[IO, LogIndex],
-)(using Log[SyncIO]) extends RepLog with IOLogging {
-	private val log = Ref.unsafe[IO, Vector[(LogIndex, ReplicationUpdate)]](Vector.empty)
+)(using log: Log[SyncIO]) extends RepLog with IOLogging {
+	private val logRef = Ref.unsafe[IO, Vector[(LogIndex, ReplicationUpdate)]](Vector.empty)
 	private val appliedRef = Ref.unsafe[IO, LogIndex](LogIndex(0))
 	private val taskLeadership = group.leadership(instanceId)
 
 	private def requireLeader: IO[Unit] = taskLeadership.currentLeader.flatMap { leader =>
-		IO.raiseUnless(leader.contains(instanceId))(ApiError.notLeader(leader))
+		log.debug("checking leader").to[IO] *> (
+		IO.raiseUnless(leader.contains_(instanceId))(ApiError.notLeader(leader))
+			.withContext(s"InMemoryRepLog.requireLeader on instance ${instanceId}")
+		)
 	}
 
 	// TODO: reuse OpenBatch handling from ratis backend
 	// TODO: the returned proposal is always already completed
 	def submit(id: ProposalId, update: ReplicationUpdate): IO[PendingProposal] = {
-		for {
+		(for {
 			_ <- requireLeader
-			entries <- log.get
+			entries <- logRef.get
 			index = LogIndex(entries.size)
-			_ <- log.update(_.appended(index -> update))
+			_ <- logRef.update(_.appended(index -> update))
 			_ <- pendingApply.offer(index -> update)
-		} yield new PendingProposal(id, IO.pure(Right(index)))
+		} yield new PendingProposal(id, IO.pure(Right(index)))).withContext(s"submit(${id}, ...)")
 	}
 
 	def applyLoop: IO[Nothing] = pendingApply.take.flatMap { (index, update) =>

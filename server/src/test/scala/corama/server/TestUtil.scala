@@ -2,14 +2,9 @@ package corama.server
 
 import cats.syntax.all._
 import weaver.Expectations
-import cats.Show
 import flogger.Log
 import cats.effect.IO
 import cats.effect.testkit.TestControl
-import flogger.IOLogging
-import weaver.scalacheck.Checkers
-import weaver.SimpleIOSuite
-import cats.Monoid
 import flogger.LogOutput
 import java.{util => ju}
 import flogger.api.Level
@@ -17,38 +12,10 @@ import cats.effect.Ref
 import scala.collection.immutable.Queue
 import cats.effect.unsafe.IORuntimeConfig
 import org.scalacheck.Gen
-import weaver.scalacheck.CheckConfig
 import cats.effect.SyncIO
-import flogger.weavercompat.WeaverLogging
 import flogger.SyncLogging
 
-abstract class CoramaSuite extends SimpleIOSuite with Checkers with WeaverLogging with SyncLogging {
-	// TODO: more in CI?
-	override def checkConfig: CheckConfig = super.checkConfig
-		.withMinimumSuccessful(50)
-		.withPerPropertyParallelism(1)
-}
-
-object TestUtil extends IOLogging {
-	def expectSeq(expectations: Seq[Expectations]): Expectations = {
-		if (expectations.isEmpty) {
-			Monoid[Expectations].empty // "success", but accessible outside the helpers trait
-		} else {
-			expectations.reduce(_ and _)
-		}
-	}
-	def expectAll(expectations: Expectations*): Expectations = expectSeq(expectations)
-
-	class Hint[A](value: A) {
-		override def toString(): String = value.toString()
-		def as[B](b: B) = b
-	}
-
-	// usage: expect(clue(hint("unrelated")).as(items).length == 1)
-	def hint[A](value: A) = new Hint(value)
-
-	implicit def showAny[A]: Show[A] = Show.fromToString
-
+object TestUtil extends SyncLogging {
 	class LogBuffer(underlying: Log[SyncIO]) {
 		val ref = Ref.unsafe[SyncIO, Queue[(Level, ju.Map[String, String], String, Option[Throwable])]](Queue.empty)
 		

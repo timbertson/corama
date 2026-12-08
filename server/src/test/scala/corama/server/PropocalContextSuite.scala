@@ -1,5 +1,7 @@
 package corama.server
 
+import corama.CoramaSuite
+
 object PropocalContextSuite extends CoramaSuite {
 	test("discardUpToIncluding is a no-op when there are no committed entries".ignore)
 

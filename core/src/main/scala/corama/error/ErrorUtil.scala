@@ -1,6 +1,5 @@
 package corama.error
 
-import cats.ApplicativeError
 import cats.effect.IO
 import cats.data.NonEmptyList
 import scala.util.Try
@@ -13,12 +12,6 @@ object Util {
 
 	def joinNothings(tasks: List[IO[Nothing]]) = tasks.parSequence_ *> neverReached
 
-	def withContext[F[_], T](desc: => String)(value: F[T])(implicit E: ApplicativeError[F, Throwable]): F[T] = {
-		E.handleErrorWith(value) { e =>
-			E.raiseError(new RuntimeException(desc, e))
-		}
-	}
-	
 	def requireNel[A](desc: String, list: List[A]): Try[NonEmptyList[A]] = {
 		NonEmptyList.fromList(list).toRight(err(s"${desc} is empty")).toTry
 	}

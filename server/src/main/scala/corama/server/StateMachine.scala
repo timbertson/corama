@@ -21,7 +21,7 @@ trait StateMachine {
 	val offsetTracker: OffsetTracker = base.offsetTracker
 
 	// infinite stream of appends which are persisted but not yet evaluated
-	def incompleteAppends: Stream[IO, Indexed[List[DepotAppends]]] = base.incompleteAppends(db)
+	def incompleteAppends: Stream[IO, Indexed[Seq[DepotAppends]]] = base.incompleteAppends(db)
 }
 
 object StateMachine {
@@ -57,10 +57,9 @@ class StateMachineLogic(
 		}
 	}
 
-	def incompleteAppends(db: Db): Stream[IO, Indexed[List[DepotAppends]]] = {
+	def incompleteAppends(db: Db): Stream[IO, Indexed[Seq[DepotAppends]]] = {
 		incompleteAppendIndexes.evalMap { index =>
-			// TODO: extract all appends for a given log index...
-			IO.pure(Indexed(index, Nil))
+			db.readAppends(index).map(Indexed(index, _)).to[IO]
 		}
 	}
 
@@ -84,21 +83,6 @@ class StateMachineLogic(
 		}
 	}
 
-	// def query(db: Db, request: Message): CompletableFuture[Message] = {
-	// 	if (request.size() === 0) {
-	// 		// used for initializing group membership
-	// 		CompletableFuture.completedFuture(Message.EMPTY)
-	// 	} else {
-	// 		// TODO: linearizable reads need readIndex; this reads local state.
-	// 		val offset = db.get(Keyspace.replicatedOffsetKey).unsafeRunSync()
-	// 			.flatMap(Codec.forLong.decode(_).toOption)
-	// 			.getOrElse(0L)
-
-	// 		val result = Message.valueOf(ByteBuffer.wrap(Codec.forLong.encode(offset)))
-	// 		CompletableFuture.completedFuture(result)
-	// 	}
-	// }
-
 	def init(db: Db): IO[Unit] = {
 		for {
 			completedIndex <- offsetAt(db, Keyspace.completedOffsetKey).to[IO]
@@ -111,8 +95,9 @@ class StateMachineLogic(
 
 	private def offsetAt(db: Db, key: Bytes): SyncIO[LogIndex] = {
 		db.get(key).map { maybeBytes =>
-			LogIndex(maybeBytes.flatMap(Codec.forLong.decode(_).toOption)
-				.getOrElse(0L))
+			maybeBytes
+				.flatMap(Codec.decode(LogIndex.codec, _).toOption)
+				.getOrElse(LogIndex.initial)
 		}
 	}
 
@@ -129,7 +114,7 @@ class StateMachineLogic(
 		update: ReplicationUpdate
 	): IO[Unit] = {
 		val sync = for {
-			_ <- db.writeUpdates(update, logIndex.value)
+			_ <- db.writeUpdates(update, logIndex)
 
 			// view proposals: no need for log index, only local proposals exist
 			// append proposals: associate with log index because evaluation is driven

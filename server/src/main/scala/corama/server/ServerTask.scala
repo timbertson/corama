@@ -1,5 +1,6 @@
 package corama.server
 
+import awry.syntax.*
 import cats.data.NonEmptyList
 import cats.effect.Clock
 import cats.effect.IO
@@ -95,7 +96,7 @@ final class ServerTask private[server] (
 	}
 
 	def requireLeader: IO[Unit] = leadership.isLeader.flatMap { isLeader =>
-		IO.raiseUnless(isLeader)(ApiError.notLeader(None))
+		IO.raiseUnless(isLeader)(ApiError.notLeader(None)).withContext("ServerTask.requireLeader")
 	}
 
 	def enqueue(command: EvalCommand): IO[Unit] = {
@@ -126,15 +127,22 @@ final class ServerTask private[server] (
 	private def appendLoop: IO[Nothing] = {
 		// TODO: limit chunks size? Pipeline n batches at a time?
 		// Just write it as a queue...
-		Stream.fromQueueUnterminated(appends).chunkLimit(10).conflateChunks(10).chunks.evalMap { chunk =>
-			val clientWaiters: AppendWaiters = ???
-			val update = ReplicationUpdate(???, ???, None)
+		Stream.fromQueueUnterminated(appends).conflateChunks(10).evalMap { chunk =>
+			val appends = chunk.toList
+			val clientWaiters: AppendWaiters = appends.zipWithIndex.flatMap { (a,i) =>
+				a.waiter.toList.map(i -> _)
+			}.toMap
+			val depotAppends = appends.groupBy(_.depot.id).map { (depot, appends) =>
+				DepotAppends(depot, appends.map(a => Partitioned(a.partition, DepotAppend(a.value.bytes))))
+			}.toSeq
+
+			val update = ReplicationUpdate(depotAppends, Nil, None)
 			for {
 				id <- nextProposalId.to[IO]
 				// correlate this seq with client promises, for use later when we
 				// trigger evaluations from these appends
 				_ <- waiterContexts.add(id, clientWaiters).to[IO]
-				pending <- replog.submit(id, update)
+				pending <- replog.submit(id, update).withContext("appendLoop")
 			} yield pending
 		}.parEvalMap(2)(_.committed).compile.drain *> Util.neverReached
 	}
@@ -281,7 +289,7 @@ final class ServerTask private[server] (
 	
 	// create, execute and then submit an eval state
 	private def beginEval[A](getDeadline: SyncIO[Instant] = newDeadline)(eval: EvalState => SyncIO[A]): IO[A] = {
-		for {
+		(for {
 			deadline <- getDeadline.to[IO]
 			// TODO: skip if deadline already expired?
 			evalState <- EvalState(speculative, deadline).to[IO]
@@ -294,7 +302,7 @@ final class ServerTask private[server] (
 			proposal <- replog.submit(proposalId, update)
 			proposalOutput = ProposalOutput(proposal, evalState.outputs)
 			_ <- proposalOutputs.offer(proposalOutput)
-		} yield result
+		} yield result).withContext("beginEval")
 	}
 
 	private def notifyOriginOrLog(origin: Origin, notification: EvalNotification): IO[Unit] = {
@@ -308,7 +316,7 @@ final class ServerTask private[server] (
 				evalId = origin.evalId.id,
 				edge = notification.edge.id,
 				value = notification.value.map { v =>
-					ByteString.copyFrom(notification.agg.codec.asAnyF.encode(v))
+					ByteString.copyFrom(Codec.encode(v)(using notification.agg.codec.asAnyF))
 				},
 				failure = notification.failure
 			), Metadata()).void.timeout(2.seconds)
@@ -348,13 +356,13 @@ final class ServerTask private[server] (
 						proposalId <- nextProposalId
 						update = ReplicationUpdate(Nil, Nil, Some(newCompleted))
 						_ <- speculative.append(proposalId, update).to[IO]
-						proposal <- replog.submit(proposalId, update)
+						proposal <- replog.submit(proposalId, update).withContext("incrementCompletedOffsetsLoop")
 					} yield proposal).to[IO].flatMap(_.committed.void)
 				} *> IO.sleep(2.seconds) >> loop(newCompleted)
 			}
 		}
-		// TODO get from state
-		loop(???)
+		// loop based on the initial completed offset
+		stateMachine.base.completed.get.flatMap(loop)
 	}
 
 	// matched by name to avoid depending on Identity's visibility across packages
@@ -382,7 +390,7 @@ object ServerTask {
 	case class Append[A](
 		depot: Depot[A],
 		partition: PartitionId,
-		value: Encoded[A],
+		value: Encoded[A], // TODO: just bytes?
 		ackLevel: AckLevel[AckReturns],
 		waiter: Option[AppendWaiter]
 	)

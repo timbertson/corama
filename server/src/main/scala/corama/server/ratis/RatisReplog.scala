@@ -18,7 +18,7 @@ final class RatisRepLog(
 
 	override def submit(id: ProposalId, update: ReplicationUpdate): IO[PendingProposal] = {
 		IO.delay {
-			val future = proposer.propose(id, ServerCodecs.replicationUpdate.encode(update).array)
+			val future = proposer.propose(id, Codec.encode(update).array)
 			new PendingProposal(id, wrapFuture(future))
 		}.to[IO]
 	}

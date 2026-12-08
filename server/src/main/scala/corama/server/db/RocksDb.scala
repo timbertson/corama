@@ -7,7 +7,6 @@ import fs2.Stream
 import corama._
 
 import cats.*
-import scala.util.Try
 import org.rocksdb
 
 final class RocksDb private (val client: rocksdb.RocksDB) extends Db {

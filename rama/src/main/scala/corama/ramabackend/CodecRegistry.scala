@@ -10,12 +10,16 @@ import izumi.reflect.macrortti.LightTypeTag
 import scala.collection.mutable
 import cats.Eq
 import corama.internal.HexString
+import corama.error.Util.*
+import java.io.EOFException
+import java.nio.ByteBuffer
+import java.io.ByteArrayOutputStream
 
 // Used to wrap raw types for serialization in the rama backend.
 // Where possible we use LightTypeTag to improve debuggability,
 // but tags within rama closures must use raw bytes
 // TODO: use only bytes for efficiency?
-class Tagged[A](val value: A, val tag: Either[Bytes.Value, LightTypeTag]) {
+class Tagged[A](val value: A, val tag: Either[Int, LightTypeTag]) {
 	override def toString(): String = s"Tagged[$tag]($value)"
 	def untag = value
 
@@ -29,33 +33,36 @@ class Tagged[A](val value: A, val tag: Either[Bytes.Value, LightTypeTag]) {
 
 object Tagged {
 	def explicit[A](value: A, tag: LightTypeTag) = new Tagged(value, Right(tag))
-	def explicit[A](value: A, tag: Bytes.Value) = new Tagged(value, Left(tag))
+	def explicit[A](value: A, tag: Int) = new Tagged(value, Left(tag))
 	def apply[A](value: A)(using tag: Tag[A]) = new Tagged(value, Right(tag.tag))
 	def untagAny(value: Any): Any = value.asInstanceOf[Tagged[Any]].untag
 }
 
 class RamaCodec(registry: CodecRegistry) extends RamaCustomSerialization[Tagged[?]] {
-	private val pairCodec = Codec.forTuple[Bytes,Bytes]
 
 	override def serialize(o: Tagged[?], out: DataOutput): Unit = {
 		// println(s"RamaCodec: serialize Tagged ${o}")
 		val entry = registry.forTag(o.tag)
-		val valueBytes = (entry.codec.asInstanceOf[Codec[Any]]).encode(o.value.asInstanceOf[Any])
-		val pair = pairCodec.encode(entry.id.raw, valueBytes)
-		out.writeInt(pair.length)
-		out.write(pair)
+		out.writeInt(entry.id)
+		val valueBuf = new Codec.Output()
+		entry.codec.asAnyF.encodeEmbedded(valueBuf, o.value)
+		out.write(valueBuf.toByteArray())
 	}
 
 	override def deserialize(in: DataInput): Tagged[?] = {
-		val len = in.readInt()
-		// TODO: reuse this buffer?
-		val bytes: Bytes = new Array[Byte](len)
-		in.readFully(bytes)
-		// println(s"reading deserialized: $len // ${bytes.map(b => String.format("%02x", b)).mkString}")
 		try {
-			val (id, payload) = pairCodec.decode(bytes).get
-			val entry = registry.forId(Bytes.Value(id))
-			val decoded = entry.codec.asInstanceOf[Codec[Any]].decode(payload).get
+			val id = in.readInt()
+			val entry = registry.forId(id)
+			val buffer = new ByteArrayOutputStream()
+			try {
+				while(true) {
+					buffer.write(in.readByte())
+				}
+			} catch {
+				case e: java.io.EOFException => ()
+			}
+			
+			val decoded = entry.codec.asAnyF.decodeEmbedded(ByteBuffer.wrap(buffer.toByteArray()))
 			Tagged.explicit(decoded, entry.tag)
 		} catch {
 			case e => {
@@ -94,12 +101,10 @@ class RamaCodecSingleton() extends RamaCodec(RamaCodec.getGlobal) {
 }
 
 object CodecRegistry {
-	case class Entry[A](id: Bytes.Value, tag: LightTypeTag, codec: Codec[A])
+	case class Entry[A](id: Int, tag: LightTypeTag, codec: Codec[A])
 
-	def id(tag: LightTypeTag): Bytes.Value = {
-		val id = tag.serialize().hash
-		val idBytes = BigInt(id).toByteArray
-		Bytes.Value(idBytes)
+	def id(tag: LightTypeTag): Int = {
+		tag.serialize().hash
 	}
 	implicit val tagEq: Eq[LightTypeTag] = Eq.fromUniversalEquals
 }
@@ -107,7 +112,7 @@ object CodecRegistry {
 class CodecRegistry() {
 	import CodecRegistry.*
 	private val typeMap: mutable.Map[LightTypeTag, Entry[?]] = mutable.Map.empty
-	private val idMap: mutable.Map[Bytes.Value, Entry[?]] = mutable.Map.empty
+	private val idMap: mutable.Map[Int, Entry[?]] = mutable.Map.empty
 
 	override def toString(): String = s"CodecRegistry(size: ${typeMap.size})"
 
@@ -130,19 +135,19 @@ class CodecRegistry() {
 	}
 	
 	private def describeAll: String = {
-		typeMap.keys.map(t => s" - ${t} [${t.serialize().hash} / ${HexString.slowDebug(CodecRegistry.id(t).raw)}]").toList.sorted.mkString("\n")
+		typeMap.keys.map(t => s" - ${t} [${t.serialize().hash} / ${HexString(CodecRegistry.id(t))}]").toList.sorted.mkString("\n")
 	}
 
 	def forTag(tag: LightTypeTag): Entry[?] = typeMap.getOrElse(tag,
 		throw new RuntimeException(s"$this: Unregistered type tag: $tag. Registry contents:\n$describeAll")
 	)
 
-	def forTag(tag: Either[Bytes.Value, LightTypeTag]): Entry[?] = tag match {
+	def forTag(tag: Either[Int, LightTypeTag]): Entry[?] = tag match {
 		case Right(value) => forTag(value)
 		case Left(value) => forId(value)
 	}
 
-	def forId(id: Bytes.Value): Entry[?] = idMap.getOrElse(id,
-		throw new RuntimeException(s"$this: Unregistered type hash: ${HexString.slowDebug(id.raw)}. Registry contents:\n$describeAll")
+	def forId(id: Int): Entry[?] = idMap.getOrElse(id,
+		throw new RuntimeException(s"$this: Unregistered type hash: ${HexString(id)}. Registry contents:\n$describeAll")
 	)
 }

@@ -70,19 +70,18 @@ object AckReturns {
 	// TODO: should there be a SerializedAckReturns type so that consumers
 	// don't have to deserialize every topology if they're only interested in one?
 	def codec(topologies: Topologies): Codec[AckReturns] = {
-		Codec.tryVia[AckReturns, Seq[(Int, Bytes)]] { ackReturns =>
-			ackReturns.raw.toList.traverse { (topologyId, value) =>
-				topologies.get(topologyId).map { t =>
-					(topologyId.value, t.codec.asAnyF.encode(value))
-				}
-			}.get // TODO unsafe
+		Codec.via[AckReturns, Seq[(Int, Bytes)]] { ackReturns =>
+			ackReturns.raw.toList.map { (topologyId, value) =>
+				val t = topologies.get(topologyId).get
+				(topologyId.value, Codec.encode(value)(using t.codec.asAnyF))
+			}
 		} { seq =>
-			seq.toList.traverse { (key, bytes) =>
+			val list = seq.toList.map { (key, bytes) =>
 				val topologyId = TopologyId(key)
-				topologies.get(topologyId).flatMap { t =>
-					t.codec.asAnyF.decode(bytes).map(topologyId -> _)
-				}
-			}.map(list => AckReturns(list.toMap, topologies))
+				val t = topologies.get(topologyId).get
+				Codec.decode(t.codec.asAnyF, bytes).map(topologyId -> _).get
+			}
+			AckReturns(list.toMap, topologies)
 		}
 	}
 }

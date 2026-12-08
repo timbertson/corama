@@ -251,21 +251,24 @@ class Eval(
 										val after = options.after.flatMap { after =>
 											env.getOrThrow(after.vid)
 												.asInstanceOf[Option[Any]]
-												.map(after.vid.codec.encode)
+												.map(Codec.encode(_)(using after.vid.codec))
 										}
 										val rawOpts = SelectOptions.Raw(after, options.maxItems)
 										evalState.select(key, rawOpts).map { (result: List[Bytes]) =>
-											env.updated(out, result.map(path.codec.decodeEx))
+											env.updated(out, result.map(Codec.decodeEx(path.codec, _)))
 										}
 									}
 
 									case PStateOp.Get(out: VarId) =>
 										evalState.get(PStateKey(partitionId, ps, path, env)).map { stored =>
-											env.updated(out, stored.map(path.codec.decodeEx))
+											env.updated(out, stored.map(Codec.decodeEx(path.codec, _)))
 										}
 
 									case PStateOp.Put(v: VarId) => {
-										evalState.put(PStateKey(partitionId, ps, path, env), Some(path.codec.encode(env.getOrThrow(v)))).as(env)
+										evalState.put(
+											PStateKey(partitionId, ps, path, env),
+											Some(Codec.encode(env.getOrThrow(v))(using path.codec))
+										).as(env)
 									}
 								}
 							}.flatMap { updatedEnvs =>
@@ -277,9 +280,9 @@ class Eval(
 							envs.traverse_ { env =>
 								val key = PStateKey(partitionId, ps, path, env)
 								evalState.get(key).flatMap { currentBytes =>
-									val current = currentBytes.map(path.codec.decodeEx)
+									val current = currentBytes.map(Codec.decodeEx(path.codec, _))
 									val args = ins.map(env.getOrThrow(_))
-									val updated = f(current, args).map(path.codec.encode)
+									val updated = f(current, args).map(Codec.encode(_)(using path.codec))
 									evalState.put(key, updated)
 								}
 							}.flatMap { _ =>
@@ -289,7 +292,7 @@ class Eval(
 						case Node.LocalAppend(dep, value) =>
 							envs.traverse_ { env =>
 								val v = env.getOrThrow(value)
-								evalState.append(dep, partitionId, value.codec.encode(v))
+								evalState.append(dep, partitionId, Codec.encode(v)(using value.codec))
 							} >> continueTopology(tail, envs)
 					})
 				}

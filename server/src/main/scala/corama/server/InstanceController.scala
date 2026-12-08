@@ -26,6 +26,7 @@ import scala.util.Success
 import cats.effect.SyncIO
 import cats.effect.Deferred
 import scala.util.Try
+import corama.Codec
 
 class InstanceController(
 	config: ClusterConfig,
@@ -53,7 +54,7 @@ class InstanceController(
 				waiter <- Deferred[IO, AckReturns]
 				_ <- task.append(op.value.copy())
 				result <- waiter.get
-				serialized = AckReturns.codec(topologies).encode(result)
+				serialized = Codec.encode(result)(using AckReturns.codec(topologies))
 			} yield Response.of(value = Some(ByteString.copyFrom(serialized)))
 		}
 	}
@@ -67,7 +68,7 @@ class InstanceController(
 				reply <- Deferred[IO, Try[Any]]
 				_ <- task.enqueue(op.value.copy(reply = Some(reply)))
 				result <- reply.get
-				serialized = op.value.q.topology.codec.asAnyF.encode(result)
+				serialized = Codec.encode(result)(using op.value.q.topology.codec.asAnyF)
 			} yield Response.of(value = Some(ByteString.copyFrom(serialized)))
 		}
 	}
@@ -105,7 +106,7 @@ class InstanceController(
 								envs.traverse { env =>
 									env.items.toList.traverse { item =>
 										topology.builder.vars.lookup(item.varId).flatMap { v =>
-											v.codec.decode(item.value.toByteArray()).map(v.vid -> _)
+											Codec.decode(v.codec, item.value).map(v.vid -> _)
 										}
 									}.map(_.toMap)
 								}.map { envs =>

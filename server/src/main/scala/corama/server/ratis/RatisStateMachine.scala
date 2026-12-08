@@ -16,6 +16,7 @@ import scala.jdk.CollectionConverters.*
 import org.apache.ratis.protocol.RaftClientRequest
 import cats.effect.unsafe.IORuntime
 import cats.effect.IO
+import corama.Codec
 
 class RatisStateMachine(
 	val base: StateMachineLogic,
@@ -72,7 +73,7 @@ class RatisStateMachine(
 		val id = proposalId(clientRequest)
 		(
 			for {
-				update <- IO.fromTry(ServerCodecs.replicationUpdate.decode(entry.getStateMachineLogEntry.getLogData.toByteArray))
+				update <- IO.fromTry(Codec.decode(implicitly[Codec[ReplicationUpdate]], entry.getStateMachineLogEntry.getLogData.toByteArray()))
 					.withContext(s"Decoding ReplicationUpdate at log index ${logIndex}")
 				_ <- base.applyTransaction(db, logIndex, clientRequest.getClientId(), id, update)
 				_ <- IO.delay(updateLastAppliedTermIndex(entry.getTerm(), rawIndex))

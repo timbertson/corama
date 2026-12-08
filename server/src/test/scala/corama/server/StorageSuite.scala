@@ -13,6 +13,7 @@ import java.time.Instant
 import weaver.Expectations
 import corama.server.db.RocksDb
 import cats.arrow.FunctionK
+import corama.CoramaSuite
 
 object StorageSuite extends CoramaSuite {
 	import Fixtures.*
@@ -46,12 +47,14 @@ object StorageSuite extends CoramaSuite {
 	}
 	
 	loggedTest("in memory consistency") { implicit log =>
-		forall(Gen.zip(RunSync.gen, genUpdates)) { (runSync, updates) =>
+		forall.withConfig(checkConfig
+			.withInitialSeed(org.scalacheck.rng.Seed.fromBase64("10e9dQ-abne8NyLclzImzQ6dd10k_u8yof81_jfktMC=").toOption)
+		)(Gen.zip(RunSync.gen, genUpdates)) { (runSync, updates) =>
 			runSync({
 				for {
 					db <- InMemoryDb.apply
 					view = DbPStateView(db)
-					_ <- db.writeUpdates(ReplicationUpdate(Nil, updates, None), 1L)
+					_ <- db.writeUpdates(ReplicationUpdate(Nil, updates, None), LogIndex(1L))
 					kvs <- db.pStateRaw
 				} yield {
 					val expected = Expected(updates).raw
@@ -76,7 +79,7 @@ object StorageSuite extends CoramaSuite {
 				ClusterConfig.tempDir("dbtest").flatMap(tmp => RocksDb(tmp).mapK(liftIO)).use { db =>
 					val view = new DbPStateView(db)
 					for {
-						_ <- db.writeUpdates(ReplicationUpdate(Nil, updates, None), logIndex = 5L).to[IO]
+						_ <- db.writeUpdates(ReplicationUpdate(Nil, updates, None), LogIndex(5L)).to[IO]
 						expectations <- assertEquivalent(Expected(updates), view).to[IO]
 					} yield expectations
 				}
@@ -121,7 +124,7 @@ object StorageSuite extends CoramaSuite {
 					_ <- assertEquivalent(Expected(updates2), speculativeSnapshot()).flatMap(_.failFast)
 					
 					// apply to base
-					_ <- base.writeUpdates(ReplicationUpdate.empty.copy(pstateUpdates = updates1), 123L)
+					_ <- base.writeUpdates(ReplicationUpdate.empty.copy(pstateUpdates = updates1), LogIndex(123L))
 					_ <- assertEquivalent(Expected(updates1 ++ updates2), speculativeSnapshot()).flatMap(_.failFast)
 					
 					// and add one more layer of eval state

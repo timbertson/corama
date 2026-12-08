@@ -8,8 +8,12 @@ import corama.Bytes
 import fs2.Stream
 import cats.effect.IO
 import org.apache.ratis.protocol.ClientId
+import corama.CompiledPath
+import corama.error.Util.*
+import izumi.reflect.Tag
+import corama.Codec
 
-object Fixtures {
+object Fixtures extends corama.Fixtures {
 	val taskId = TaskId(1)
 	val leaderId = InstanceId("leader")
 	val followerId1 = InstanceId("follower-1")
@@ -17,16 +21,51 @@ object Fixtures {
 	def instanceIdForOrdinal(ordinal: Int) = InstanceId(s"i${ordinal}")
 	val proposerClientId: ClientId = ClientId.randomId()
 	val proposalId = ProposalId(123L)
-
 	val maxClusterSize = 50
 	val genClusterSize = Gen.choose(1, maxClusterSize)
 	val genMaxBatchSize = Gen.choose(1, 200)
+
+	def genCompiledPath: Gen[CompiledPath] = for {
+		len <- genHandful
+		encodeds <- Gen.listOfN(len, genEncoded)
+		parts = encodeds.map((_, encoded) => CompiledPath.Literal(encoded))
+	} yield CompiledPath(
+		parts,
+		terminalTag = implicitly[Tag[Bytes]].tag,
+		codec = implicitly[Codec[Bytes]].asAnyF
+	)
+
+	def genPStateKey = for {
+		partition <- genPartitionId
+		pstate <- genPStateId
+		path <- genCompiledPath
+	} yield PStateKey(partition, pstate, path, Env.empty)
+
 	def genBytes: Gen[Bytes] = Gen.listOfN(4, Gen.asciiPrintableChar.map(_.toByte)).map(_.toArray)
 	def genBytesValue: Gen[Bytes.Value] = genBytes.map(Bytes.Value.apply)
+	
+	def genPartitioned[A](genValue: Gen[A]): Gen[Partitioned[A]] = for {
+		p <- genPartitionId
+		v <- genValue
+	} yield Partitioned(p, v)
+	val genDepotAppend = genBytes.map(DepotAppend.apply)
+	
+	def genLogIndex: Gen[LogIndex] = Gen.long.map(LogIndex.apply)
+	def genDepotAppends: Gen[DepotAppends] = for {
+		depot <- genDepotId
+		appends <- genHandful.flatMap(Gen.listOfN(_, genPartitioned(genDepotAppend)))
+	} yield DepotAppends(depot, appends)
 
-	// private def wholeNumbers: Gen[Stream[IO, Long]] = {
-	// 	Gen.choose(0, 999).map { start => Stream.range(start, Long.MaxValue) }
-	// }
+	def genPStateUpdate: Gen[PStateUpdate] = for {
+		key <- genPStateKey
+		value <- Gen.option(genBytes)
+	} yield PStateUpdate(key, value)
+
+	def genReplicationUpdate: Gen[ReplicationUpdate] = for {
+		appends <- genHandful.flatMap(Gen.listOfN(_, genDepotAppends))
+		updates <- genHandful.flatMap(Gen.listOfN(_, genPStateUpdate))
+		completedOffset <- Gen.option(genLogIndex)
+	} yield ReplicationUpdate(appends, updates, completedOffset)
 
 	private def streamOf[A](gen: Gen[A]): Gen[Stream[IO, A]] = {
 		Gen.infiniteLazyList(gen).map { list =>
@@ -34,20 +73,6 @@ object Fixtures {
 		}
 	}
 
-	// private def nonNegativeIncrements = streamOf(Gen.choose(0, 20))
-
-	// def increasingLogIndexWithGaps = {
-	// 	nonNegativeIncrements.map(_.scan(LogIndex.initial) { (last, incr) =>
-	// 		LogIndex(last.value + incr)
-	// 	})
-	// }
-
-	// def increasingLogIndexWithoutGaps = {
-	// 	nonNegativeIncrements.map(_.scan(LogIndex.initial) { (last, incr) =>
-	// 		LogIndex(last.value + incr)
-	// 	})
-	// }
-	
 	class SleepInjector(durations: Stream[IO, FiniteDuration]) {
 		def apply[A](stream: Stream[IO, A]): Stream[IO, A] = {
 			stream.zip(durations).evalMap { (item, duration) =>

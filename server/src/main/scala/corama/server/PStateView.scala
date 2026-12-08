@@ -7,22 +7,27 @@ import corama.server.db.*
 
 import corama.CompiledPath.Literal
 import corama.CompiledPath.Variable
-import java.io.ByteArrayOutputStream
 import corama.server.Env
 import corama.SelectOptions.Raw
 import fs2.{Pull, Stream}
+import cats.Eq
 
 // an encoded, prefixed key composed of (partition, pstate, key)
 // TODO: remove double-wrapping
 case class PStateKey(raw: Bytes.Value)
 
 object PStateKey {
+	implicit val eq: Eq[PStateKey] = Eq.by(_.raw)
+
+	implicit val codec: Codec[PStateKey] =
+		Codec.via[PStateKey, Bytes](k => k.raw.raw) { bytes => PStateKey(Bytes.Value(bytes)) }
+
 	// TODO: need to be clear about encoding of prefix, to guarantee no collisions
 	// (e.g. `key1|2x` vs `key12|x`)
 	// encode as: (pathlen,path,val) so we can tell between (4|key1|2x) and (5|key12|x)
 	def forSetElem(partition: PartitionId, pstate: PStateId, path: CompiledPath, env: Env, value: VarId): PStateKey = {
 		val bs = build(Keyspace.PStateSet, partition, pstate, path, env)
-		bs.write(value.codec.encode(env.getOrThrow(value)))
+		bs.write(Codec.encode(env.getOrThrow(value))(using value.codec))
 		PStateKey(Bytes.Value(bs.toByteArray))
 	}
 
@@ -43,16 +48,19 @@ object PStateKey {
 		pstate: PStateId,
 		path: CompiledPath,
 		env: Env
-	): ByteArrayOutputStream = {
-		val bs = new ByteArrayOutputStream()
+	): Codec.Output = {
+		// we can't make (and don't need) a Codec for CompiledPath, so this is a hand-rolled `encode`-only function.
+		val bs = new Codec.Output()
 		bs.write(keyspace)
-		bs.write(Codec[Long].encode(partition.id))
-		bs.write(Codec[String].encode(pstate.value))
+		Codec[PartitionId].encodeEmbedded(bs, partition)
+		Codec[PStateId].encodeEmbedded(bs, pstate)
+		Codec[Byte].encode(bs, path.path.length.toByte)
+
 		path.path.toList.foreach { part =>
-			bs.write(part match {
-				case Literal(inner) => inner.bytes
-				case Variable(vid) => vid.codec.encode(env.getOrThrow(vid))
-			})
+			part match {
+				case Literal(inner) => bs.write(inner.bytes)
+				case Variable(vid) => vid.codec.encode(bs, env.getOrThrow(vid))
+			}
 		}
 		bs
 	}

@@ -1,5 +1,6 @@
 package corama.server
 
+import corama.CoramaSuite
 import scala.util.Try
 import cats.syntax.all.*
 

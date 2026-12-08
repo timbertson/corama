@@ -63,7 +63,7 @@ class IncomingEvalRouter(config: ClusterConfig, slots: Ref[IO, Map[EvalId, Local
 			_ <- value match {
 				case Success(bytesOpt) => {
 					bytesOpt.traverse { bytes =>
-						IO.fromTry(slot.agg.codec.decode(bytes))
+						IO.fromTry(Codec.decode(slot.agg.codec, bytes))
 					}.flatMap(slot.notify(edge, _))
 				}
 				case Failure(e) => slot.fail(e)

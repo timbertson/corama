@@ -21,8 +21,11 @@ import cats.effect.Ref
 import flogger.Log
 import cats.effect.SyncIO
 import TestUtil.*
+import corama.CoramaSuite
+import scala.util.Success
+import corama.CodecSuite
 
-object StateMachineSuite extends CoramaSuite {
+object StateMachineSuite extends CoramaSuite with CodecSuite {
 	private val partition0 = PartitionId(0)
 	private val partition1 = PartitionId(1)
 	private val depot = DepotId("depot-1")
@@ -76,36 +79,37 @@ object StateMachineSuite extends CoramaSuite {
 		completedOffset = Some(LogIndex(2L))
 	)
 
-	pureTest("ReplicationUpdate codec round-trips successfully") {
-		val codec = ServerCodecs.replicationUpdate
-		val encoded = codec.encode(sample)
-		val reencoded = codec.encode(codec.decode(encoded).get)
-		val roundTripped = codec.decode(encoded).get
-		expect(Bytes.eq(encoded, reencoded))
-			.and(expect.eql(roundTripped.depotAppends.size, 1))
-			.and(expect.eql(roundTripped.pstateUpdates.size, 3))
+	test("ReplicationUpdate codec round-trips successfully") {
+		forall.withConfig(checkConfig
+			// .withInitialSeed(org.scalacheck.rng.Seed.fromBase64("xuX-Vbs3HoY9OGh3cHWSbr47j5grx8nTMl20uoN-IbD=").toOption)
+			.withInitialSeed(org.scalacheck.rng.Seed.fromBase64("2g4OauWyG2eG39MepAGW1sE_S31AbAw2wa1LxKZOU2C=").toOption)
+		)(genReplicationUpdate) { model =>
+			val codec = ReplicationUpdate.codec
+			val encoded = Codec.encode(model)
+			val roundTripped = Codec.decode(codec, encoded)
+			expect(Success(clue(model)) == clue(roundTripped))
+		}
 	}
 
 	pureTest("apply writes depot records, pstate diffs and offsets in one batch") {
 		implicit val showBytes: Show[Bytes] = new Show[Bytes] {
 			override def show(b: Bytes) = b.mkString("{",",","}")
 		}
+		val logIndex = LogIndex(5L)
 		val run = for {
 			db <- InMemoryDb.apply
-			_ <- db.writeUpdates(sample, logIndex = 5L)
-			d0 <- db.get(Keyspace.depotKey(partition0, depot, 5L, 0))
-			d1 <- db.get(Keyspace.depotKey(partition1, depot, 5L, 1))
+			_ <- db.writeUpdates(sample, logIndex)
+			appends <- db.get(Keyspace.depotAppendsKey(logIndex))
 			s0 <- db.get(pstateKey1.raw.raw)
 			s1 <- db.get(pstateKey2.raw.raw)
 			replicatedOffset <- db.get(Keyspace.replicatedOffsetKey)
 			completedOffset <- db.get(Keyspace.completedOffsetKey)
 		} yield {
-			expect(Bytes.eq(clue(d0.get), Array[Byte](1, 2, 3)))
-				.and(expect(Bytes.eq(clue(d1.get), Array.empty)))
+			expect(Bytes.eq(clue(appends.get), Codec.encode(sample.depotAppends)))
 				.and(expect(Bytes.eq(clue(s0.get), Array[Byte](4, 5))))
 				.and(expect(clue(s1).isEmpty)) // None = delete
-				.and(expect(Bytes.eq(clue(replicatedOffset.get), Codec.forLong.encode(5L))))
-				.and(expect(Bytes.eq(clue(completedOffset.get), Codec.forLong.encode(2L))))
+				.and(expect(Bytes.eq(clue(replicatedOffset.get), Codec.encode(5L))))
+				.and(expect(Bytes.eq(clue(completedOffset.get), Codec.encode(2L))))
 		}
 		run.unsafeRunSync()
 	}

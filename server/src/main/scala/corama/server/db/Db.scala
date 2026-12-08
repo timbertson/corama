@@ -1,5 +1,6 @@
 package corama.server.db
 
+import cats.syntax.all.*
 import corama.server.*
 import fs2.Stream
 import cats.effect.*
@@ -7,8 +8,7 @@ import cats.*
 import corama.Codec
 import corama.Bytes
 import corama.server.ReplicationUpdate
-import corama.PartitionId
-import corama.DepotId
+import corama.server.db.Keyspace.DepotAppendsValue
 
 object Keyspace {
 	private [server] val Depot = 'D'.toByte
@@ -16,19 +16,15 @@ object Keyspace {
 	private [server] val PStateSet = 'S'.toByte
 	private [server] val Meta = 'M'.toByte
 
-	private def lenPrefixed(s: String): Bytes = {
-		val raw = Codec.forString.encode(s)
-		Codec.forInt.encode(raw.length) ++ raw
-	}
+	private def metaKey(name: String): Bytes = Codec.encode((Meta, name))
 
-	private def metaKey(name: String): Bytes = Array(Meta) ++ lenPrefixed(name)
+	type DepotAppendsValue = Seq[DepotAppends]
 
-	/** One depot key per appended record. A single replog entry may append several
-		* records to the same depot; they get successive `sub` indices, so scanning the
-		* prefix by (index, sub) yields append order
-		*/
-	def depotKey(partition: PartitionId, id: DepotId, index: Long, sub: Int): Bytes =
-		Array(Depot) ++ Codec.forInt.encode(partition.id) ++ lenPrefixed(id.value) ++ Codec.forLong.encode(index) ++ Codec.forInt.encode(sub)
+	def depotAppendsKey(index: LogIndex): Bytes =
+		Codec.encode((Depot, index))
+
+	def depotAppendsEntry(index: LogIndex, appends: DepotAppendsValue): (Bytes, Option[Bytes]) =
+		depotAppendsKey(index) -> Some(Codec.encode(appends))
 
 	// there are two meta offsets:
 	// replicated: committed appends
@@ -48,20 +44,26 @@ trait Db {
 
 	def write(updates: Seq[(Bytes, Option[Bytes])]): SyncIO[Unit]
 
-	def writeUpdates(update: ReplicationUpdate, logIndex: Long): SyncIO[Unit] = {
+	def readAppends(logIndex: LogIndex): SyncIO[Seq[DepotAppends]] = {
+		get(Keyspace.depotAppendsKey(logIndex)).flatMap { maybeBytes =>
+			SyncIO.fromTry(maybeBytes.toSeq.flatTraverse { bytes =>
+				Codec.decode(implicitly[Codec[DepotAppendsValue]], bytes)
+			})
+		}
+	}
+
+	def writeUpdates(update: ReplicationUpdate, logIndex: LogIndex): SyncIO[Unit] = {
 		update match {
 			case ReplicationUpdate(depotAppends, pstateUpdates, completedOffset) => {
-				val depotWrites = depotAppends.flatMap { case DepotAppends(id, appends) =>
-					appends.zipWithIndex.map { case (Partitioned(partitionId, DepotAppend(value)), sub) =>
-						Keyspace.depotKey(partitionId, id, logIndex, sub) -> Some(value)
-					}
+				val depotWrites = Option.when(depotAppends.nonEmpty) {
+					Keyspace.depotAppendsEntry(logIndex, depotAppends)
 				}
 				val pstateWrites = pstateUpdates.map(up => up.key.raw.raw -> up.value)
-				val replicatedOffsetWrite = Keyspace.replicatedOffsetKey -> Some(Codec.forLong.encode(logIndex))
+				val replicatedOffsetWrite = Keyspace.replicatedOffsetKey -> Some(Codec.encode(logIndex))
 				val completedOffsetWrites = completedOffset.fold(Vector.empty[Db.KvWrite]) { completedOffset =>
-					Vector(Keyspace.completedOffsetKey -> Some(Codec.forLong.encode(completedOffset.value)))
+					Vector(Keyspace.completedOffsetKey -> Some(Codec.encode(completedOffset)))
 				}
-				write((depotWrites ++ pstateWrites ++ completedOffsetWrites).toVector :+ replicatedOffsetWrite)
+				write((depotWrites.toVector ++ pstateWrites ++ completedOffsetWrites).toVector :+ replicatedOffsetWrite)
 			}
 		}
 	}

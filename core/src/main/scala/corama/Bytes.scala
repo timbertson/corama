@@ -16,6 +16,8 @@ object Bytes {
 
 	implicit val ordering: Ordering[Bytes] = order.toOrdering
 
+	implicit val show: Show[Bytes] = Show.show(HexString.slowDebug)
+
 	def eq(a: Bytes, b: Bytes) = Arrays.equals(a, b)
 
 	implicit val eqInstance: Eq[Bytes] = Eq.instance(eq)
@@ -39,6 +41,8 @@ object Bytes {
 
 		implicit val show: Show[Value] = Show.show(v => HexString.slowDebug(v.raw))
 
+		implicit val codec: Codec[Value] = Codec.via[Value, Bytes](_.raw)(Value.apply)
+
 		def apply(raw: Bytes) = new Value(raw)
 	}
 
@@ -54,8 +58,8 @@ class Encoded[A](val value: A, val bytes: Bytes) {
 	override def toString(): String = s"Encoded($value,[${bytes.length}b])"
 }
 object Encoded {
-	def apply[A](value: A)(using codec: Codec[A]) = new Encoded(value, codec.encode(value))
+	def apply[A](value: A)(using codec: Codec[A]) = new Encoded(value, Codec.encode(value))
 
 	def fromBytes[A](bytes: Bytes)(using codec: Codec[A]): Try[Encoded[A]] =
-		codec.decode(bytes).map(new Encoded(_, bytes))
+		Codec.decode(codec, bytes).map(new Encoded(_, bytes))
 }

@@ -4,6 +4,7 @@ import cats.effect.IO
 import cats.data.NonEmptyList
 import corama.client.TopologyClient
 import corama.server.*
+import corama.CoramaSuite
 
 object ClusterIntegrationSuite extends CoramaSuite {
 	import Evaluation.*

@@ -7,6 +7,8 @@ import corama.internal.HexId
 import cats.effect.std.Random
 import cats.effect.SyncIO
 import cats.Order
+import corama.internal.HexString
+import cats.Show
 
 /**
 	* An environment is one *instance* of a topology execution, mapping vars to values.
@@ -45,6 +47,7 @@ object LogIndex {
 	implicit val ordering: Ordering[LogIndex] = Ordering.by(_.value)
 	implicit val order: Order[LogIndex] = Order.by(_.value)
 	implicit val eq: Eq[LogIndex] = Eq.by(_.value)
+	implicit val codec: Codec[LogIndex] = Codec.via[LogIndex, Long](_.value)(LogIndex.apply)
 }
 
 // a log index represents a batch of changes, the offset represents a specific append within this index
@@ -58,10 +61,39 @@ object TaskId {
 	implicit val ord: Order[TaskId] = Order.by(_.id)
 }
 
-case class PStateUpdate(key: PStateKey, value: Option[Bytes])
+case class PStateUpdate(key: PStateKey, value: Option[Bytes]) {
+	import Bytes.eqInstance
+	import Bytes.show
+	override def toString(): String = s"PStateUpdate($key, ${Show[Option[Bytes]].show(value)})"
+	override def equals(obj: Any): Boolean = obj match {
+		case other: PStateUpdate => other.key == key && value === other.value
+		case _ => false
+	}
+}
+object PStateUpdate {
+	implicit val codec: Codec[PStateUpdate] =
+		Codec.via[PStateUpdate, (PStateKey, Option[Bytes])](p => (p.key, p.value)) { case (key, value) => PStateUpdate(key, value) }
+}
 
-case class DepotAppend(value: Bytes)
+case class DepotAppend(value: Bytes) {
+	override def equals(obj: Any): Boolean = obj match {
+		case other: DepotAppend => Bytes.eq(value, other.value)
+		case _ => false
+	}
+
+	override def toString(): String = s"DepotAppend(${HexString.slowDebug(value)})"
+}
+object DepotAppend {
+	implicit val codec: Codec[DepotAppend] = Codec.via[DepotAppend, Bytes](_.value)(DepotAppend.apply)
+}
+
 case class DepotAppends(id: DepotId, updates: Seq[Partitioned[DepotAppend]])
+object DepotAppends {
+	implicit val codec: Codec[DepotAppends] =
+		Codec.via[DepotAppends, (DepotId, Seq[Partitioned[DepotAppend]])]
+			(d => (d.id, d.updates))
+			{ case (id, values) => DepotAppends(id, values) }
+}
 
 case class ReplicationUpdate(
 	depotAppends: Seq[DepotAppends],
@@ -71,6 +103,12 @@ case class ReplicationUpdate(
 
 object ReplicationUpdate {
 	val empty = ReplicationUpdate(Nil, Nil, None)
+
+	implicit val codec: Codec[ReplicationUpdate] = (
+		Codec.via[ReplicationUpdate, (Seq[DepotAppends], Seq[PStateUpdate], Option[LogIndex])]
+			(r => (r.depotAppends, r.pstateUpdates, r.completedOffset))
+			{ case (depotAppends, pstateUpdates, completedOffset) => ReplicationUpdate(depotAppends, pstateUpdates, completedOffset) }
+	)
 }
 
 // EvalId is dynamically minted each time we perform a fanout
@@ -83,5 +121,10 @@ object EvalId {
 }
 
 case class Partitioned[A](partition: PartitionId, value: A)
+object Partitioned {
+	implicit def codec[A: Codec]: Codec[Partitioned[A]] = Codec.via[Partitioned[A], (PartitionId, A)]
+		(p => (p.partition, p.value))
+		{ case (partition, value) => Partitioned(partition, value) }
+}
 
 case class Indexed[A](logIndex: LogIndex, value: A)

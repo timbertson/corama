@@ -1,12 +1,11 @@
 package corama.server
 
-import weaver.SimpleIOSuite
+import corama.CoramaSuite
 import weaver.scalacheck.Checkers
 import org.scalacheck.Gen
 import cats.data.NonEmptyList
-import TestUtil.*
 
-object ClusterConfigSuite extends SimpleIOSuite with Checkers {
+object ClusterConfigSuite extends CoramaSuite {
 	import Fixtures.*
 
 	test("for >3 instances, every group has 3 instances") {

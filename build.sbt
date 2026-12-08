@@ -76,7 +76,9 @@ lazy val server = (project in file("server")).settings(
   ) ++ List("ratis-grpc", "ratis-server", "ratis-metrics-default").map { component =>
     "org.apache.ratis" % component % "3.3.1"
   },
-).dependsOn(core, pb, client)
+).dependsOn(
+  core % "compile->compile;test->test",
+  pb, client)
 
 lazy val it = (project in file("integration")).settings(
   name := "corama-integration-tests",
