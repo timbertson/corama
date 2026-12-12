@@ -29,6 +29,7 @@ class TopologyClient(topologies: Topologies, base: ApiClient) extends IOLogging 
 		log.debug(s"appending to ${depot.id}").to[IO] *>
 		base.stub.append(request, Metadata()).flatMap { response =>
 			for {
+				_ <- log.debug("append returned").to[IO]
 				bytes <- Util.require("response.value", response.value)
 				value <- IO.fromTry(Codec.decode(ackCodec, bytes.toByteArray()))
 			} yield value
@@ -49,6 +50,7 @@ class TopologyClient(topologies: Topologies, base: ApiClient) extends IOLogging 
 		log.debug(s"querying ${query.id}").to[IO] *>
 		base.stub.query(request, Metadata()).flatMap { response =>
 			for {
+				_ <- log.debug("query returned").to[IO]
 				bytes <- Util.require("response.value", response.value)
 				value <- IO.fromTry(Codec.decode(responseCodec, bytes))
 			} yield value

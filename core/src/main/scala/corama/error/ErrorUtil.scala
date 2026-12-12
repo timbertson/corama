@@ -1,5 +1,6 @@
 package corama.error
 
+import fs2.Stream
 import cats.effect.IO
 import cats.data.NonEmptyList
 import scala.util.Try
@@ -9,6 +10,8 @@ object Util {
 
 	def neverReached: IO[Nothing] =
 		IO.raiseError(new IllegalStateException("neverReached: this should be impossible"))
+
+	def drainForever[A](stream: Stream[IO, A]): IO[Nothing] = stream.compile.drain *> neverReached
 
 	def joinNothings(tasks: List[IO[Nothing]]) = tasks.parSequence_ *> neverReached
 

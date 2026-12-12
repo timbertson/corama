@@ -7,7 +7,6 @@ import cats.effect.IO
 import corama.{Bytes, Codec, DepotId, PStateId}
 import corama.PartitionId
 import corama.CompiledPath
-import corama.Encoded
 import corama.server.db.*
 import izumi.reflect.Tag
 import cats.Show
@@ -24,6 +23,7 @@ import TestUtil.*
 import corama.CoramaSuite
 import scala.util.Success
 import corama.CodecSuite
+import corama.Var
 
 object StateMachineSuite extends CoramaSuite with CodecSuite {
 	private val partition0 = PartitionId(0)
@@ -34,7 +34,7 @@ object StateMachineSuite extends CoramaSuite with CodecSuite {
 		partition0,
 		pstate,
 		CompiledPath(
-			List(CompiledPath.Literal(Encoded("key1").asAnyF)),
+			List(CompiledPath.Literal(Var.Literal.of("key1").asAnyF)),
 			terminalTag = implicitly[Tag[Bytes]].tag,
 			codec = implicitly[Codec[Bytes]].asAnyF,
 		),
@@ -45,7 +45,7 @@ object StateMachineSuite extends CoramaSuite with CodecSuite {
 		partition1,
 		PStateId("pstate-1"),
 		CompiledPath(
-			List(CompiledPath.Literal(Encoded("key2").asAnyF)),
+			List(CompiledPath.Literal(Var.Literal.of("key2").asAnyF)),
 			terminalTag = implicitly[Tag[Bytes]].tag,
 			codec = implicitly[Codec[Bytes]].asAnyF,
 		),
@@ -56,7 +56,7 @@ object StateMachineSuite extends CoramaSuite with CodecSuite {
 		partition1,
 		PStateId("pstate-1"),
 		CompiledPath(
-			List(CompiledPath.Literal(Encoded("key3").asAnyF)),
+			List(CompiledPath.Literal(Var.Literal.of("key3").asAnyF)),
 			terminalTag = implicitly[Tag[Bytes]].tag,
 			codec = implicitly[Codec[Bytes]].asAnyF,
 		),
@@ -91,7 +91,7 @@ object StateMachineSuite extends CoramaSuite with CodecSuite {
 		}
 	}
 
-	pureTest("apply writes depot records, pstate diffs and offsets in one batch") {
+	loggedTest("apply writes depot records, pstate diffs and offsets in one batch") { implicit log =>
 		implicit val showBytes: Show[Bytes] = new Show[Bytes] {
 			override def show(b: Bytes) = b.mkString("{",",","}")
 		}
@@ -111,7 +111,7 @@ object StateMachineSuite extends CoramaSuite with CodecSuite {
 				.and(expect(Bytes.eq(clue(replicatedOffset.get), Codec.encode(5L))))
 				.and(expect(Bytes.eq(clue(completedOffset.get), Codec.encode(2L))))
 		}
-		run.unsafeRunSync()
+		run.to[IO]
 	}
 	
 	case class EmittedIndexes(all: Vector[LogIndex], delta: Vector[LogIndex])

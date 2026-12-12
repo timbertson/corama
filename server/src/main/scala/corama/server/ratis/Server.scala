@@ -87,10 +87,7 @@ object Server extends IOLogging {
 				val groupId = config.groupId(taskId)
 				ActiveResource(for {
 					stateMachine <- Resource.eval(IO.fromEither(stateMachineMap.get(groupId)))
-					speculativeState = new SpeculativeState(
-						new DbPStateView(stateMachine.db),
-						stateMachine.viewContexts
-					)
+					speculativeState = SpeculativeState(stateMachine)
 					proposer = LocalProposer(server, groupId, proposerId)
 					(serverTask, bg) <- ServerTask.resource(
 						instance.id,
@@ -167,18 +164,16 @@ object Server extends IOLogging {
 		topologies: Topologies,
 		clusterClient: InMemoryClusterClient,
 		instance: ClusterInstance
-	)(using log: Log[SyncIO]): ActiveResource[IO, InMemoryServer] = {
+	)(using baseLog: Log[SyncIO]): ActiveResource[IO, InMemoryServer] = {
 		val res = for {
 			(incomingEvalRouter, evalRouterBg) <- IncomingEvalRouter(config).resource
 			taskResources <- instance.tasks.traverse { taskId =>
+				given taskLog: Log[SyncIO] = baseLog.addContext("taskId" -> taskId.id.toString)
 				for {
-					pstate <- Resource.eval(PStateView.inMemory.to[IO])
-					pendingWrites <- Resource.eval(ProposalContexts[ReplicationUpdate].to[IO])
-					speculativeState = new SpeculativeState(pstate, pendingWrites)
-					proposerId = LocalProposer.generateId.unsafeRunSync()
-					stateMachine <- Resource.eval(StateMachine.inMemory(taskId, proposerId))
-					group <- Resource.eval(InMemoryGroup(config, taskId))
-					replog <- Resource.eval(RepLog.inMemory(instance.id, group))
+					group <- Resource.eval(clusterClient.groups.getIO(taskId))
+					stateMachine <- Resource.eval(group.stateMachine(instance.id))
+					speculativeState = SpeculativeState(stateMachine)
+					replog <- Resource.eval(group.replog(instance.id))
 					(serverTask, bg) <- ServerTask.resource(
 						instance.id,
 						taskId,

@@ -72,7 +72,7 @@ trait IntoVar[A] {
 trait DefaultIntoVar {
 	implicit def anyIntoVar[A](implicit tag: Tag[A], codec: Codec[A]): IntoVar[A] = new IntoVar[A] {
 		type T = A
-		def intoVar(value: A): MaybeVar[T] = Var.Literal(Encoded[A](value), tag)
+		def intoVar(value: A): MaybeVar[T] = Var.Literal(value, codec, tag)
 	}
 }
 
@@ -143,7 +143,10 @@ final class Var[A] private[corama] (private[corama] val vid: VarId, val tag: Tag
 private def impossible(reason: String) = throw new IllegalStateException(reason)
 
 object Var {
-	case class Literal[A](encoded: Encoded[A], tag: Tag[A]) extends MaybeVar[A]
+	case class Literal[A](value: A, codec: Codec[A], tag: Tag[A]) extends MaybeVar[A]
+	object Literal {
+		def of[A](value: A)(using codec: Codec[A])(using tag: Tag[A]): Literal[A] = Literal(value, codec, tag)
+	}
 
 	// Virtual vars have a unique id < 0 and are never given a Rama name
 	val unit: Var[Unit] = new Var[Unit](

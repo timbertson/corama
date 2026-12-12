@@ -60,6 +60,14 @@ class Encoded[A](val value: A, val bytes: Bytes) {
 object Encoded {
 	def apply[A](value: A)(using codec: Codec[A]) = new Encoded(value, Codec.encode(value))
 
-	def fromBytes[A](bytes: Bytes)(using codec: Codec[A]): Try[Encoded[A]] =
+	def fromBytes[A](bytes: Bytes, codec: Codec[A]): Try[Encoded[A]] =
 		Codec.decode(codec, bytes).map(new Encoded(_, bytes))
+}
+
+// Carry a value along with its codec
+class Encodable[A](val value: A, val codec: Codec[A]) {
+	override def toString(): String = s"Encodable($value)"
+}
+object Encodable {
+	def apply[A](value: A)(using codec: Codec[A]) = new Encodable(value, codec)
 }

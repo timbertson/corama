@@ -22,12 +22,10 @@ object PStateKey {
 	implicit val codec: Codec[PStateKey] =
 		Codec.via[PStateKey, Bytes](k => k.raw.raw) { bytes => PStateKey(Bytes.Value(bytes)) }
 
-	// TODO: need to be clear about encoding of prefix, to guarantee no collisions
-	// (e.g. `key1|2x` vs `key12|x`)
-	// encode as: (pathlen,path,val) so we can tell between (4|key1|2x) and (5|key12|x)
 	def forSetElem(partition: PartitionId, pstate: PStateId, path: CompiledPath, env: Env, value: VarId): PStateKey = {
 		val bs = build(Keyspace.PStateSet, partition, pstate, path, env)
-		bs.write(Codec.encode(env.getOrThrow(value))(using value.codec))
+		// Note: not embedded, the set prefix is decoded and then the remainder is the list
+		value.codec.encode(bs, env.getOrThrow(value))
 		PStateKey(Bytes.Value(bs.toByteArray))
 	}
 
@@ -56,11 +54,9 @@ object PStateKey {
 		Codec[PStateId].encodeEmbedded(bs, pstate)
 		Codec[Byte].encode(bs, path.path.length.toByte)
 
-		path.path.toList.foreach { part =>
-			part match {
-				case Literal(inner) => bs.write(inner.bytes)
-				case Variable(vid) => vid.codec.encode(bs, env.getOrThrow(vid))
-			}
+		path.path.toList.foreach {
+			case Literal(inner) => inner.codec.encodeEmbedded(bs, inner.value)
+			case Variable(vid) => vid.codec.encodeEmbedded(bs, env.getOrThrow(vid))
 		}
 		bs
 	}
@@ -80,8 +76,6 @@ trait PStateView {
 }
 
 object PStateView {
-	def inMemory: SyncIO[DbPStateView] = InMemoryDb.apply.map(DbPStateView.apply)
-
 	// lazy merge of two steams
 	private def mergeSorted(a: Stream[SyncIO, Bytes], b: Stream[SyncIO, Bytes]): Stream[SyncIO, Bytes] = {
 		def loop(a: Stream[SyncIO, Bytes], b: Stream[SyncIO, Bytes]): Pull[SyncIO, Bytes, Unit] =
@@ -128,6 +122,7 @@ final class ViewSnapshot(
 		updates.get(key).fold(base.get(key))(SyncIO.pure)
 	}
 
-	override def scanFrom(prefix: PStateKey, start: Option[Bytes]): Stream[SyncIO, Bytes] =
+	override def scanFrom(prefix: PStateKey, start: Option[Bytes]): Stream[SyncIO, Bytes] = {
 		PStateView.scanOverlaid(base, updates)(prefix, start)
+	}
 }

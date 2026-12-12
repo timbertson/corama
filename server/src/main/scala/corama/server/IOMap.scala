@@ -9,6 +9,11 @@ class IOMap[K,V](val inner: Map[K, V]) {
 			new RuntimeException(s"Key not present in map: ${key}")
 		)
 	}
+
+	def getIO(key: K): IO[V] = {
+		IO.fromEither(get(key))
+	}
+
 	def use[T](key: K)(block: V => IO[T]): IO[T] = {
 		IO.fromEither(get(key)).flatMap(block)
 	}

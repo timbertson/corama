@@ -48,8 +48,8 @@ private[corama] object EvalResults extends IOLogging {
 	}
 }
 
-// track the results of a batch
-case class BatchEvalResults(results: List[EvalResults], logIndex: LogIndex)
+// Track the results of a batch. The index is when the original appends were committed, not any side effects of the eval
+case class BatchEvalResults(results: Seq[EvalResults], appendLogIndex: LogIndex)
 
 case class EdgeId(id: Long) extends HexId {
 	// A single ID with parent & ID XOR'd can close the parent edge and atomically spawn a child edge

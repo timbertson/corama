@@ -5,6 +5,8 @@ import cats.effect.kernel.Ref
 import cats.effect.SyncIO
 import cats.Order
 import scala.collection.immutable.TreeMap
+import flogger.Log
+import flogger.SyncLogging
 
 case class ProposalContext[A](id: ProposalId, ctx: A, committedIndex: Option[LogIndex]) {
 	def committed(index: LogIndex) = copy(committedIndex = Some(index))
@@ -17,8 +19,9 @@ object ProposalContext {
 
 // Proposals are ordered by ID because that's known upfront - LogIndex
 // is not known until later.
-class ProposalContexts[A](val ref: Ref[SyncIO, TreeMap[ProposalId, ProposalContext[A]]]) {
+class ProposalContexts[A](val ref: Ref[SyncIO, TreeMap[ProposalId, ProposalContext[A]]])(using log: Log[SyncIO]) extends SyncLogging {
 	def add(id: ProposalId, ctx: A): SyncIO[Unit] = {
+		log.debug(s"adding $id") *>
 		ref.update(_.updated(id, ProposalContext(id, ctx, None)))
 	}
 
@@ -26,6 +29,7 @@ class ProposalContexts[A](val ref: Ref[SyncIO, TreeMap[ProposalId, ProposalConte
 	def associate(id: ProposalId, logIndex: LogIndex): SyncIO[Unit] = {
 		ref.update { map =>
 			map.updatedWith(id) { existing =>
+				log.debug(s"associating $id ($existing) with $logIndex").unsafeRunSync()
 				existing.map(_.committed(logIndex))
 			}
 		}
@@ -35,6 +39,7 @@ class ProposalContexts[A](val ref: Ref[SyncIO, TreeMap[ProposalId, ProposalConte
 		// TODO: faster lookup?
 		ref.modify { map =>
 			val found = map.find(_._2.committedIndex.contains_(logIndex))
+			log.debug(s"removed $logIndex entry: ${found}").unsafeRunSync()
 			found.fold((map, None)) { found =>
 				(map.removed(found._2.id), Some(found._2.ctx))
 			}
@@ -99,7 +104,7 @@ class ProposalContexts[A](val ref: Ref[SyncIO, TreeMap[ProposalId, ProposalConte
 }
 
 object ProposalContexts {
-	def apply[A]: SyncIO[ProposalContexts[A]] =
+	def apply[A](using log: Log[SyncIO]): SyncIO[ProposalContexts[A]] =
 		Ref[SyncIO].of[TreeMap[ProposalId, ProposalContext[A]]](TreeMap.empty).map { ref =>
 			new ProposalContexts(ref)
 		}

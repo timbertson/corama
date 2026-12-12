@@ -22,7 +22,7 @@ class ApiController(
 	// TODO: accept requests without an explicit partition
 	override def append(request: AppendRequest, ctx: Metadata): IO[Response] = {
 		val tryPartition = request.partition.map(PartitionId.apply) match {
-			case None => requestResolver.resolveAppend(request).map(_.partition)
+			case None => requestResolver.resolveAppend(request, reply = None).map(_.partition)
 			case Some(p) => Success(p)
 		}
 		delegateTo(tryPartition)(_.append(request, ctx))
@@ -30,7 +30,7 @@ class ApiController(
 
 	override def query(request: QueryRequest, ctx: Metadata): IO[Response] = {
 		val tryPartition = request.partition.map(PartitionId.apply) match {
-			case None => requestResolver.resolveQuery(request).map(_.partition)
+			case None => requestResolver.resolveQuery(request, reply = None).map(_.partition)
 			case Some(p) => Success(p)
 		}
 		delegateTo(tryPartition)(_.query(request, ctx))

@@ -22,7 +22,7 @@ object ClusterClient {
 }
 
 class InMemoryClusterClient(
-	groups: IOMap[TaskId, InMemoryGroup],
+	val groups: IOMap[TaskId, InMemoryGroup],
 	instances: Ref[IO, IOMap[InstanceId, InstanceController]],
 ) extends ClusterClient {
 	def setInstances(updated: IOMap[InstanceId, InstanceController]): IO[Unit] = instances.set(updated)

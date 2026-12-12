@@ -99,7 +99,13 @@ case class ReplicationUpdate(
 	depotAppends: Seq[DepotAppends],
 	pstateUpdates: Seq[PStateUpdate],
 	completedOffset: Option[LogIndex]
-)
+) {
+	def nonEmpty: Boolean = (
+		depotAppends.nonEmpty ||
+		pstateUpdates.nonEmpty ||
+		completedOffset.nonEmpty
+	)
+}
 
 object ReplicationUpdate {
 	val empty = ReplicationUpdate(Nil, Nil, None)

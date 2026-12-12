@@ -48,22 +48,14 @@ class RatisStateMachine(
 
 	def proposalId(req: RaftClientRequest) = ProposalId(req.getCallId())
 
-	// override def query(request: Message): CompletableFuture[Message] = {
-	// }
-
-	// // Only occurs on leader
-	// override def startTransaction(request: RaftClientRequest): TransactionContext = {
-	// 	super.startTransaction(request).setStateMachineContext(true) // any non-null object will do
-	// }
-
 	override def notifyNotLeader(pendingEntries: ju.Collection[TransactionContext]): Unit = {
 		val ids = pendingEntries.asScala.map(ctx => proposalId(ctx.getClientRequest())).toSeq
 		base.notifyNotLeader(ids)
-	}.unsafeRunSync()
+	}.unsafeRunSync()(runtime)
 
-	// override def notifyLeaderReady(): Unit = ???
-	// TODO: trigger evaluation of replicated-but-not-completed appends
-	// and clear state?
+	override def notifyLeaderReady(): Unit = {
+		base.notifyLeaderReady.unsafeRunSync()(runtime)
+	}
 	
 	override def applyTransaction(trx: TransactionContext): CompletableFuture[Message] = {
 		val entry = trx.getLogEntry

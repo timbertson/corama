@@ -12,6 +12,8 @@ import org.apache.ratis.protocol.ClientId
 
 import corama.server.ServerTask.AppendWaiters
 import fs2.concurrent.SignallingRef
+import flogger.Log
+import flogger.SyncLogging
 
 trait StateMachine {
 	val base: StateMachineLogic
@@ -25,9 +27,11 @@ trait StateMachine {
 }
 
 object StateMachine {
-	def inMemory(taskId: TaskId, proposerClientId: ClientId): IO[InMemoryStateMachine] = {
+	def inMemory(taskId: TaskId, proposerClientId: ClientId)(using log: Log[SyncIO]): IO[InMemoryStateMachine] = {
 		InMemoryDb.apply.to[IO].flatMap { db =>
 			StateMachineLogic(taskId, proposerClientId).map(new InMemoryStateMachine(db, _))
+		}.flatMap { stateMachine =>
+			stateMachine.base.init(stateMachine.db).as(stateMachine)
 		}
 	}
 
@@ -40,9 +44,11 @@ class StateMachineLogic(
 	val waiterContexts: ProposalContexts[ServerTask.AppendWaiters],
 	val viewContexts: ProposalContexts[ReplicationUpdate],
 	val offsetTracker: OffsetTracker,
+	val isLeaderRef: SignallingRef[IO, Boolean],
 	val completed: SignallingRef[IO, LogIndex],
 	val replicated: SignallingRef[IO, LogIndex],
-) {
+)(using log: Log[SyncIO]) extends SyncLogging {
+
 	// infinite stream of appends which are replicated but not yet completed
 	// (fully evaluated). The timeline is:
 	// --------- |completed|----------|replicated|( ... proposed)
@@ -87,6 +93,7 @@ class StateMachineLogic(
 		for {
 			completedIndex <- offsetAt(db, Keyspace.completedOffsetKey).to[IO]
 			replicatedIndex <- offsetAt(db, Keyspace.replicatedOffsetKey).to[IO]
+			_ <- log.info(s"Initialized state machine with completed:$completedIndex and replicated:$replicatedIndex").to[IO]
 			_ <- offsetTracker.replace(OffsetState.from(completedIndex.value)).to[IO]
 			_ <- replicated.set(replicatedIndex)
 			_ <- completed.set(completedIndex)
@@ -101,9 +108,12 @@ class StateMachineLogic(
 		}
 	}
 
-	def notifyNotLeader(ids: Seq[ProposalId]): SyncIO[Unit] = {
-		waiterContexts.discardProposals(ids) *>
-		viewContexts.discardProposals(ids)
+	def notifyLeaderReady: IO[Unit] = isLeaderRef.set(true)
+
+	def notifyNotLeader(ids: Seq[ProposalId]): IO[Unit] = {
+		waiterContexts.discardProposals(ids).to[IO] *>
+		viewContexts.discardProposals(ids).to[IO] *>
+		isLeaderRef.set(false)
 	}
 
 	def applyTransaction(
@@ -113,7 +123,11 @@ class StateMachineLogic(
 		proposalId: ProposalId,
 		update: ReplicationUpdate
 	): IO[Unit] = {
+		val isProposer = proposerClientId == requestClientId
 		val sync = for {
+			_ <- log.debug(s"Applying ${logIndex} from ${
+				if (isProposer) { "self" } else { requestClientId.toString }
+			}::${proposalId.seqNo}\n${update}")
 			_ <- db.writeUpdates(update, logIndex)
 
 			// view proposals: no need for log index, only local proposals exist
@@ -133,11 +147,12 @@ class StateMachineLogic(
 }
 
 object StateMachineLogic {
-	def apply(taskId: TaskId, proposerClientId: ClientId): IO[StateMachineLogic] = {
+	def apply(taskId: TaskId, proposerClientId: ClientId)(using log: Log[SyncIO]): IO[StateMachineLogic] = {
 		for {
-			waiterContexts <- ProposalContexts[ServerTask.AppendWaiters].to[IO]
-			viewContexts <- ProposalContexts[ReplicationUpdate].to[IO]
+			waiterContexts <- ProposalContexts[ServerTask.AppendWaiters](using log.addContext("type" -> "waiters")).to[IO]
+			viewContexts <- ProposalContexts[ReplicationUpdate](using log.addContext("type" -> "view")).to[IO]
 			offsetTracker <- OffsetTracker.apply.to[IO]
+			isLeaderRef <- SignallingRef[IO].of(false)
 			replicated <- SignallingRef[IO].of(LogIndex.initial)
 			completed <- SignallingRef[IO].of(LogIndex.initial)
 		} yield new StateMachineLogic(
@@ -146,8 +161,9 @@ object StateMachineLogic {
 			waiterContexts,
 			viewContexts,
 			offsetTracker,
-			replicated,
-			completed
+			isLeaderRef,
+			completed = completed,
+			replicated = replicated,
 		)
 	}
 }

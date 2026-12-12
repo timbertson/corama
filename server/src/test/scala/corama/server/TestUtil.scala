@@ -1,6 +1,7 @@
 package corama.server
 
-import cats.syntax.all._
+import scala.concurrent.duration.*
+import cats.syntax.all.*
 import weaver.Expectations
 import flogger.Log
 import cats.effect.IO
@@ -16,6 +17,8 @@ import cats.effect.SyncIO
 import flogger.SyncLogging
 
 object TestUtil extends SyncLogging {
+	val LOGCAPTURE: Boolean = sys.env.get("LOGCAPTURE") =!= Some("0")
+
 	class LogBuffer(underlying: Log[SyncIO]) {
 		val ref = Ref.unsafe[SyncIO, Queue[(Level, ju.Map[String, String], String, Option[Throwable])]](Queue.empty)
 		
@@ -62,9 +65,13 @@ object TestUtil extends SyncLogging {
 	class RunSyncFn(seed: String) extends Expectations.Helpers {
 		def apply(io: Log[SyncIO] ?=> IO[Expectations])(using baseLog: Log[SyncIO]): Expectations = {
 			val ref = new LogBuffer(baseLog)
-			given log: Log[SyncIO] = new LogBuffer.LogWrapper(ref, baseLog)
+			given log: Log[SyncIO] = if (LOGCAPTURE) {
+				new LogBuffer.LogWrapper(ref, baseLog)
+			} else {
+				Log.empty
+			}
 			val fullTask: IO[Expectations] = {
-				log.info(s"-- starting test case").to[IO] *> io.attempt.flatMap {
+				log.info(s"-- starting test case").to[IO] *> io.timeout(10.minutes).attempt.flatMap {
 					case Left(err) => ref.flush.to[IO] *> IO.raiseError(err)
 					case Right(expectations) => {
 						IO.whenA(expectations.run.isInvalid) {

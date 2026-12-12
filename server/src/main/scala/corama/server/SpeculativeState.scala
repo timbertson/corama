@@ -3,6 +3,7 @@ package corama.server
 import cats.effect.SyncIO
 import corama.*
 import corama.server.*
+import corama.server.db.DbPStateView
 
 final class SpeculativeState(
 	base: PStateView,
@@ -19,5 +20,11 @@ final class SpeculativeState(
 			}.toMap
 			new ViewSnapshot(base, updates)
 		}
+	}
+}
+
+object SpeculativeState {
+	def apply(stateMachine: StateMachine) = {
+		new SpeculativeState(new DbPStateView(stateMachine.db), stateMachine.base.viewContexts)
 	}
 }

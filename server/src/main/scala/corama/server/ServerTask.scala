@@ -30,7 +30,58 @@ import scala.util.Try
 
 import ServerTask.*
 import cats.effect.Resource
+import flogger.SyncLogging
+import scala.util.Failure
+import scala.util.Success
 
+
+// This state holds all the in-flight buffers. The processing of this state has two modes,
+// leading and following. When following, any in-flight resources are drained / canceled /
+// rejected.
+// Note that this only captures buffered data. Data that has been sent as RPCs will simply
+// be canceled, where the client will only realise after a timeout.
+final class ServerTaskQueues(
+	val appends: Queue[IO, ServerTask.Append[?]],
+	val commands: Queue[IO, EvalCommand],
+	val proposalOutputs: Queue[IO, ServerTask.ProposalOutput],
+	val parallelActions: Queue[IO, ServerTask.DelayedAction]
+) extends SyncLogging {
+	def drainNotLeader(using log: Log[SyncIO]): IO[Unit] = {
+		val error = ApiError.notLeader(None)
+		val failure = Failure(error)
+		for {
+			// _ <- log.debug(s"Draining in-flight queues (not leader)").to[IO]
+			_ <- drainQueue(appends) { append =>
+				append.waiter.traverse_ { waiter =>
+					waiter.complete(failure)
+				}
+			}
+			_ <- drainQueue(commands) { command =>
+				command match {
+					case Continue(deadline, origin, topologyId, continuation, partitions) => {
+						// GRPC already returned after successful enqueue; this will just have to timeout
+						IO.unit
+					}
+					case Query(q, partition, encoded, reply) => {
+						reply.traverse_ { reply =>
+							reply.complete(failure)
+						}
+					}
+				}
+			}
+			_ <- drainQueue(proposalOutputs)(_ => IO.unit)
+			_ <- drainQueue(parallelActions)(delayed => delayed.run(Some(error)))
+		} yield ()
+	}
+	
+	private def drainQueue[A](q: Queue[IO, A])(action: A => IO[Unit]): IO[Unit] = {
+		def loop: IO[Unit] = q.tryTake.flatMap {
+			case None => IO.unit
+			case Some(elem) => action(elem) >> loop
+		}
+		loop
+	}
+}
 
 /** Executes actions for one task's raft group. See `background`
  * for details on processing concurrency.
@@ -38,6 +89,21 @@ import cats.effect.Resource
  * When invoking append / query / etc, the caller is responsible for first checking requireLeader.
  * Failure to do so will not break anything, it's just wasteful (the eventual proposal will fail)
  */
+object ServerTaskQueues {
+	def apply: IO[ServerTaskQueues] = {
+		for {
+			appends <- Queue.bounded[IO, Append[?]](10)
+			commands <- Queue.bounded[IO, EvalCommand](10)
+			proposalOutputs <- Queue.bounded[IO, ProposalOutput](10)
+			parallelActions <- Queue.bounded[IO, DelayedAction](10)
+		} yield new ServerTaskQueues(
+			appends,
+			commands,
+			proposalOutputs,
+			parallelActions
+		)
+	}
+}
 
 final class ServerTask private[server] (
 	// static
@@ -48,18 +114,13 @@ final class ServerTask private[server] (
 	topologies: Topologies,
 	evaluator: Eval,
 	
-	// state
+	// stateful resources
 	speculative: SpeculativeState,
 	replog: RepLog,
 	stateMachine: StateMachine,
-	leadership: InstanceTaskLeadership,
+	leadership: InstanceTaskLeadership, // TODO: StateMachine also provides leadership info, necessary?
 	incomingEvalRouter: IncomingEvalRouter,
-	
-	// queues
-	appends: Queue[IO, ServerTask.Append[?]],
-	commands: Queue[IO, EvalCommand],
-	pendingBatchEvalResults: Queue[IO, BatchEvalResults],
-	proposalOutputs: Queue[IO, ServerTask.ProposalOutput],
+	queues: ServerTaskQueues
 )(using log: Log[SyncIO]) extends IOLogging {
 	val waiterContexts = stateMachine.waiterContexts
 	val offsetTracker = stateMachine.offsetTracker
@@ -75,10 +136,20 @@ final class ServerTask private[server] (
 	private val nextSeq = Ref.unsafe[IO, Long](0L)
 	private val nextProposalId = nextSeq.updateAndGet(_ + 1).map(ProposalId.apply)
 
+	private[server] def background: IO[Nothing] = {
+		drainForever {
+			stateMachine.base.isLeaderRef.discrete.changes.switchMap {
+				case true => Stream.exec(leaderBackground)
+				case false => Stream.exec(queues.drainNotLeader)
+			}
+		}
+	}
+
 	// Run the task's background fibers. These are wired up with queues to reduce the scope
 	// for fibers that must execute sequentially.
 	// TODO: when not leader, halt some of these loops which may cause busiwork and errors
-	private[server] def background: IO[Nothing] = {
+	private[server] def leaderBackground: IO[Nothing] = {
+		log.info("Beginning leader loop").to[IO] *>
 		Util.joinNothings(List(
 			appendLoop, // sequential. Collect a batch of appends & commit. Waits for ack before the next batch
 			
@@ -88,7 +159,7 @@ final class ServerTask private[server] (
 
 			// post-evalution
 			handleProposalOutputsLoop, // sequential. Await proposal commit and then perform side effects (notifications, continuations etc)
-			awaitEvalResultsLoop, // parallel. pendingBatchEvalResults -> respond to waiters
+			runUnorderedWaitEvalsLoop,
 			
 			// bookkeeping
 			incrementCompletedOffsetsLoop, // sequential. Periodically update replog with completed offsets
@@ -100,11 +171,11 @@ final class ServerTask private[server] (
 	}
 
 	def enqueue(command: EvalCommand): IO[Unit] = {
-		commands.offer(command)
+		queues.commands.offer(command)
 	}
 
 	def append(op: Append[?]): IO[Unit] = {
-		appends.offer(op)
+		queues.appends.offer(op)
 	}
 
 	private[server] def executorLoop: IO[Nothing] = {
@@ -113,38 +184,57 @@ final class ServerTask private[server] (
 		// - new work (appends and queries)
 		//   - prioritise queries?
 		// - continuations (give priority)
-		Stream.fromQueueUnterminated(commands).chunkLimit(10).unchunks.conflateChunks(10).evalMap { chunk =>
-			// TODO: deadline from continuation?
-			beginEval() { evalState =>
-				chunk.toList.traverse_ {
-					case q: Query[?, ?] => evalQuery(evalState, q)
-					case c: Continue => evalContinuation(evalState, c)
+		Util.drainForever {
+			Stream.fromQueueUnterminated(queues.commands).chunkLimit(10).unchunks.conflateChunks(10).evalMap { chunk =>
+				// TODO: deadline from continuation?
+				beginEval() { evalState =>
+					chunk.toList.flatTraverse {
+						case qUntyped: Query[?, ?] => {
+							val q = qUntyped.asAnyF2
+							for {
+								reply <- SyncIO.fromEither(q.reply.toRight(err("query without a reply")))
+								resultSink <- evalQuery(evalState, q)
+							} yield List(DelayedAction.fromDeferred(reply) {
+								resultSink.await.attempt.map(_.toTry)
+							})
+						}
+						case c: Continue => evalContinuation(evalState, c).as(Nil)
+					}
+				}.flatMap { ios =>
+					ios.traverse_(queues.parallelActions.offer)
 				}
 			}
-		}.compile.drain *> Util.neverReached
+		}
 	}
 	
 	private def appendLoop: IO[Nothing] = {
 		// TODO: limit chunks size? Pipeline n batches at a time?
 		// Just write it as a queue...
-		Stream.fromQueueUnterminated(appends).conflateChunks(10).evalMap { chunk =>
+		Stream.fromQueueUnterminated(queues.appends).conflateChunks(10).evalMap { chunk =>
 			val appends = chunk.toList
-			val clientWaiters: AppendWaiters = appends.zipWithIndex.flatMap { (a,i) =>
-				a.waiter.toList.map(i -> _)
+			val clientWaiters: AppendWaiters = appends.zipWithIndex.mapFilter { (a,i) =>
+				a.waiter.map(i -> _)
 			}.toMap
 			val depotAppends = appends.groupBy(_.depot.id).map { (depot, appends) =>
 				DepotAppends(depot, appends.map(a => Partitioned(a.partition, DepotAppend(a.value.bytes))))
 			}.toSeq
 
 			val update = ReplicationUpdate(depotAppends, Nil, None)
-			for {
-				id <- nextProposalId.to[IO]
-				// correlate this seq with client promises, for use later when we
-				// trigger evaluations from these appends
-				_ <- waiterContexts.add(id, clientWaiters).to[IO]
-				pending <- replog.submit(id, update).withContext("appendLoop")
-			} yield pending
-		}.parEvalMap(2)(_.committed).compile.drain *> Util.neverReached
+			whenNonEmpty(update) {
+				for {
+					id <- nextProposalId.to[IO]
+					// correlate this seq with client promises, for use later when we
+					// trigger evaluations from these appends
+					_ <- waiterContexts.add(id, clientWaiters).to[IO]
+					pending <- replog.submit(id, update).withContext("appendLoop")
+				} yield pending
+			}
+
+		}.mapFilter(identity).parEvalMap(2)(_.committed).compile.drain *> Util.neverReached
+	}
+	
+	private def whenNonEmpty[A](update: ReplicationUpdate)(submit: IO[A]): IO[Option[A]] = {
+		Option.when(update.nonEmpty)(submit).traverse(identity)
 	}
 
 	private def newDeadline: SyncIO[Instant] =
@@ -152,7 +242,7 @@ final class ServerTask private[server] (
 			now.plusMillis(clusterConfig.evalTimeout.toMillis)
 		}
 
-	private def evalAppends(evalState: EvalState, appends: List[EvalAppended[?]]): SyncIO[List[EvalResults]] = {
+	private def evalAppends(evalState: EvalState, appends: Seq[EvalAppended[?]]): SyncIO[Seq[EvalResults]] = {
 		// TODO: group appends by depot, execute in batches
 		appends.traverse { append =>
 			val evalTopologies = subscribers(append.depot.id)
@@ -173,7 +263,7 @@ final class ServerTask private[server] (
 		}
 	}
 
-	private def evalQuery(evalState: EvalState, query: Query[?, ?]): SyncIO[Unit] = {
+	private def evalQuery(evalState: EvalState, query: Query[?, ?]): SyncIO[LocalEvalSink[Any]] = {
 		val topology = query.q.topology
 		for {
 			sink <- EvalSink.local[topology.Result](
@@ -190,7 +280,7 @@ final class ServerTask private[server] (
 				topology,
 				NonEmptyList.one(Env(Map(topology.input.vid -> query.encoded.value)))
 			)
-		} yield ()
+		} yield sink.asAnyF
 	}
 
 	private def evalContinuation(evalState: EvalState, c: Continue): SyncIO[Unit] = {
@@ -209,8 +299,16 @@ final class ServerTask private[server] (
 	}
 
 	private[server] def handleProposalOutputsLoop: IO[Nothing] = {
-		drainForever(Stream.fromQueueUnterminated(proposalOutputs)
-			.evalMap { p => p.proposal.committed.attempt.map(p -> _) }
+		drainForever(Stream.fromQueueUnterminated(queues.proposalOutputs)
+			.evalMap { p =>
+				p.proposal match {
+					case None => IO.pure(p -> Right(()))
+					case Some(proposal) => proposal.committed.attempt.map { result =>
+						log.debug(s"proposal committed with result ${result}, outputs: ${p.outputs}").unsafeRunSync()
+						p -> result
+					}
+				}
+			}
 			.evalFilter { (p, _) =>
 				p.outputs.deadline.traverse { deadline =>
 					Clock[IO].realTimeInstant.flatMap { now =>
@@ -234,6 +332,7 @@ final class ServerTask private[server] (
 						//
 						// TODO: spawn all outputs immediately instead of waiting for commit
 						// This requires holding the edge open until commit completes, instead of terminating it in Eval
+						_ <- log.debug(s"Applying ${outputs}").to[IO]
 
 						// complete any local results
 						_ <- outputs.localResults.traverse_ { (local, edge, values) =>
@@ -267,24 +366,60 @@ final class ServerTask private[server] (
 						} yield ()
 					case Left(e) => {
 						// TODO: reject immediately? Or will we retry?
-						???
+						throw new NotImplementedError(s"proposal failed with ${e}")
 					}
 				}
 		})
 	}
 
-	private def drainForever[A](stream: Stream[IO, A]): IO[Nothing] = {
-		stream.compile.drain *> Util.neverReached
-	}
-
 	private[server] def applyCommittedAppendsLoop: IO[Nothing] = {
-		drainForever(stateMachine.incompleteAppends.evalMap { batch =>
-			beginEval() { evalState =>
-				val appends: List[EvalAppended[?]] = ???
-				evalAppends(evalState, appends)
-					.map(BatchEvalResults(_, batch.logIndex))
-			}.flatMap(pendingBatchEvalResults.offer)
-		})
+		drainForever(stateMachine.incompleteAppends
+			.filter(_.value.nonEmpty)
+			.evalMap { appendsBatch =>
+				IO.fromTry(appendsBatch.value.flatTraverse { appends =>
+					appends.updates.traverse { partitionedUpdate =>
+						for {
+							depot <- topologies.getDepot(appends.id).toTry
+							encoded <- Encoded.fromBytes(partitionedUpdate.value.value, depot.codec)
+						} yield EvalAppended(depot, partitionedUpdate.partition, encoded)
+					}
+				}).flatMap { evalAppended =>
+					beginEval() { evalState =>
+						log.debug(s"Starting eval for ${evalAppended.length} appends at index ${appendsBatch.logIndex}") *>
+						evalAppends(evalState, evalAppended).map { (results: Seq[EvalResults]) =>
+							DelayedAction.fromFinalize(
+								results.toList.traverse { results =>
+									// TODO: use Either everywhere instead of Try
+									results.await(topologies).attempt.map(_.toTry)
+								}.map(Success.apply)
+							) { (batchResult: Try[List[Try[AckReturns]]]) =>
+								waiterContexts.remove(appendsBatch.logIndex).to[IO].flatMap { maybeAppendResponses =>
+									log.debug(s"after evaluating appends[${appendsBatch.logIndex}], appendResponses=${maybeAppendResponses}").to[IO] *>
+									maybeAppendResponses.traverse_ { appendWaiters =>
+										batchResult match {
+											case Success(resultsList) => {
+												val numResults = resultsList.length
+												appendWaiters.toList.traverse_ { (index, deferred) =>
+													assert(index < numResults)
+													val result = resultsList.get(index).getOrElse(throw new RuntimeException("bug - proposal context contains an index higher than the number of items in batch"))
+													deferred.complete(result).void
+												}
+											}
+											case Failure(e) => {
+												appendWaiters.toList.traverse_ { (_, deferred) =>
+													deferred.complete(Failure(e)).void
+												}
+											}
+										}
+									}
+								} *>
+								offsetTracker.markComplete(appendsBatch.logIndex).to[IO]
+							}
+						}
+					}.flatMap(queues.parallelActions.offer)
+				}
+			}
+		)
 	}
 	
 	// create, execute and then submit an eval state
@@ -296,12 +431,16 @@ final class ServerTask private[server] (
 			result <- eval(evalState).to[IO]
 
 			update = evalState.toUpdate
-			// TODO: skip if empty
-			proposalId <- nextProposalId
-			_ <- speculative.append(proposalId, update).to[IO]
-			proposal <- replog.submit(proposalId, update)
-			proposalOutput = ProposalOutput(proposal, evalState.outputs)
-			_ <- proposalOutputs.offer(proposalOutput)
+			_ <- log.debug(s"beginEval produced outputs ${evalState.outputs}").to[IO]
+			proposal <- Option.when(update.nonEmpty) {
+				for {
+					proposalId <- nextProposalId
+					_ <- speculative.append(proposalId, update).to[IO]
+					proposal <- replog.submit(proposalId, update)
+				} yield proposal
+			}.traverse(identity).flatMap { proposal =>
+				queues.proposalOutputs.offer(ProposalOutput(proposal, evalState.outputs))
+			}
 		} yield result).withContext("beginEval")
 	}
 
@@ -322,37 +461,22 @@ final class ServerTask private[server] (
 			), Metadata()).void.timeout(2.seconds)
 		}
 	}
-	
-	// await the results of each batch (1 batch = the appends in a single proposal)
-	// On completion, take the proposal context for this batch and use it to fulfil any waiting client responses
-	private def awaitEvalResultsLoop: IO[Nothing] = {
-		// Note batches can and will complete out of order
-		Stream.fromQueueUnterminated(pendingBatchEvalResults)
-			.parEvalMapUnordered(OffsetTracker.MAX_INFLIGHT_ACKS) { batchEvalResults =>
-				batchEvalResults.results.traverse { results =>
-					results.await(topologies)
-				}.flatMap { resultsList =>
-					val numResults = resultsList.length
-					waiterContexts.remove(batchEvalResults.logIndex).to[IO].flatMap { maybeAppendResponses =>
-						maybeAppendResponses.traverse_ { appendWaiters =>
-							appendWaiters.toList.traverse_ { (index, deferred) =>
-								assert(index < numResults)
-								val result = resultsList.get(index).getOrElse(throw new RuntimeException("bug - proposal context contains an index higher than the number of items in batch"))
-								deferred.complete(result).void
-							}
-						}
-					} *>
-					offsetTracker.markComplete(batchEvalResults.logIndex).to[IO]
-				}
-			}.compile.drain *> Util.neverReached
+
+	private def runUnorderedWaitEvalsLoop: IO[Nothing] = {
+		Util.drainForever {
+			Stream.fromQueueUnterminated(queues.parallelActions).parEvalMapUnordered(10) { action =>
+				action.run(None)
+			}
+		}
 	}
 	
 	private def incrementCompletedOffsetsLoop: IO[Nothing] = {
-		// TODO: should we try and sneak these into regular proposals instead of having their own loop?
+		// TODO: should we try and accumulate these into regular proposals instead of having their own loop?
 		def loop(currentCompleted: LogIndex): IO[Nothing] = {
 			offsetTracker.latestComplete.to[IO].flatMap { newCompleted =>
 				IO.whenA(newCompleted > currentCompleted) {
 					(for {
+						_ <- log.debug(s"submitting completed offset proposal from ${currentCompleted} -> ${newCompleted}").to[IO]
 						proposalId <- nextProposalId
 						update = ReplicationUpdate(Nil, Nil, Some(newCompleted))
 						_ <- speculative.append(proposalId, update).to[IO]
@@ -365,7 +489,6 @@ final class ServerTask private[server] (
 		stateMachine.base.completed.get.flatMap(loop)
 	}
 
-	// matched by name to avoid depending on Identity's visibility across packages
 	private def subscribers(depot: DepotId): List[Topology[?, ?]] = {
 		topologies.topologies.filter(_.builder.source == depot)
 	}
@@ -373,9 +496,25 @@ final class ServerTask private[server] (
 
 object ServerTask {
 	case class ProposalOutput(
-		proposal: PendingProposal,
+		proposal: Option[PendingProposal],
 		outputs: EvalState.Outputs
 	)
+
+	case class DelayedAction(run: (Option[Throwable]) => IO[Unit])
+	object DelayedAction {
+		// We want to complete the deferred in both cases:
+		// Execution never started, it's still in the queue (invoked with Failure)
+		// Execution started but then was canceled
+		def fromDeferred[A](d: Deferred[IO, Try[A]])(eval: IO[Try[A]]) =
+			fromFinalize(eval)(d.complete(_).void)
+
+		def fromFinalize[A](action: IO[Try[A]])(finalize: Try[A] => IO[Unit]) = new DelayedAction({
+			case Some(err) => finalize(Failure(err)).uncancelable
+			case None => action.onCancel {
+				finalize(Failure(ApiError.canceled))
+			}.flatMap(finalize)
+		})
+	}
 	
 	private[server] sealed trait EvalCommand
 
@@ -410,57 +549,8 @@ object ServerTask {
 
 	// Stored state for responding to a submitted append when its evaluation completes.
 	// key is index in a batch, only appends with full ack responses are present
-	type AppendWaiter = Deferred[IO, AckReturns]
+	type AppendWaiter = Deferred[IO, Try[AckReturns]]
 	type AppendWaiters = Map[Int, AppendWaiter]
-
-	// resources held by a given batch:
-	// - references to client reply deferreds (owned elsewhere)
-	// - references to cleanups that should be performed if this evaluation does not succeed
-	// case class EvalResources(ownedEvalIds: List[EvalId])
-
-
-	// captures both the client-connected state (promise)
-	// plus references to the EvalResults which will receive
-	// return values from other partitions
-	// case class PendingAppendAck(
-	// 	topologies: Topologies,
-	// 	results: EvalResults,
-	// 	reply: Deferred[IO, Try[AckReturns]],
-	// 	releaseOpt: Option[IO[Unit]]
-	// ) extends PendingAck {
-	// 	def onCommit(committed: Try[Unit]): IO[Unit] = {
-	// 		val respond = committed match {
-	// 			case Success(()) => for {
-	// 				map <- results.await
-	// 				acks = AckReturns(map, topologies)
-	// 				_ <- reply.complete(Success(acks))
-	// 			} yield ()
-	// 			case Failure(err) => reply.complete(Failure(err)).void
-	// 		}
-	// 		respond.guarantee(release)
-	// 	}
-
-	// 	def withRelease(action: IO[Unit]): PendingAck = copy(releaseOpt = Some(action))
-
-	// 	def release: IO[Unit] = releaseOpt.sequence_
-	// }
-
-	// case class PendingQueryAck[R](
-	// 	results: LocalEvalSink[R],
-	// 	reply: Deferred[IO, Try[?]],
-	// 	releaseOpt: Option[IO[Unit]]
-	// ) extends PendingAck {
-	// 	def onCommit(committed: Try[Unit]): IO[Unit] = {
-	// 		val respond = committed match {
-	// 			case Success(()) => results.await.flatMap(result => reply.complete(Success(result)))
-	// 			case Failure(err) => reply.complete(Failure(err))
-	// 		}
-	// 		respond.guarantee(release).void
-	// 	}
-
-	// 	def withRelease(action: IO[Unit]): PendingAck = copy(releaseOpt = Some(action))
-	// 	def release: IO[Unit] = releaseOpt.sequence_
-	// }
 
 	class EvalFailure(
 		val error: Throwable,
@@ -484,10 +574,7 @@ object ServerTask {
 		incomingEvalRouter: IncomingEvalRouter,
 	)(using log: Log[SyncIO]): ActiveResource[IO, ServerTask] = {
 		val acquire = for {
-			appends <- Queue.bounded[IO, Append[?]](10)
-			commands <- Queue.bounded[IO, EvalCommand](10)
-			pendingBatchEvalResults <- Queue.bounded[IO, BatchEvalResults](10)
-			proposalOutputs <- Queue.bounded[IO, ProposalOutput](10)
+			queues <- ServerTaskQueues.apply
 			serverTask = ServerTask(
 				instanceId,
 				taskId,
@@ -501,11 +588,7 @@ object ServerTask {
 				stateMachine,
 				taskLeadership,
 				incomingEvalRouter,
-
-				appends,
-				commands,
-				pendingBatchEvalResults,
-				proposalOutputs,
+				queues
 			)
 		} yield (serverTask, serverTask.background)
 		ActiveResource(Resource.eval(acquire))

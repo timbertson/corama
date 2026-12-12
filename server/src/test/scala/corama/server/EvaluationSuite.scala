@@ -38,8 +38,7 @@ object EvaluationSuite extends CoramaSuite {
 	
 	loggedTest("setting and retrieving values") { implicit log =>
 		forall.withConfig(checkConfig
-			// .withPerPropertyParallelism(1)
-			// .withInitialSeed(org.scalacheck.rng.Seed.fromBase64("InbV10NadZ2Ad1lHST7nRvDRMRXiA9q7ZMM9KKS4VaL=").toOption)
+			// .withInitialSeed(org.scalacheck.rng.Seed.fromBase64("J5VIqxLGp4ClZ_WAacCLW8O4JWL_ZurTdvL6waouf1A=").toOption)
 		)(RunSync.gen) { runSync =>
 			val t = Topologies()
 			val events = t.depot[(String, String)]("depot")
@@ -82,21 +81,23 @@ object EvaluationSuite extends CoramaSuite {
 			runSync(Cluster.inMemoryCluster(clusterConfig, t).use { client =>
 				for {
 					_ <- client.append(events, "key1" -> "value1")
+					initialKey1Value <- client.query(getKv, "key1")
 					_ <- client.append(events, "key1" -> "value2")
 					_ <- client.append(events, "key1" -> "value3")
-					_ <- client.append(events, "key2" -> "")
-					_ <- client.append(events, "key3" -> "")
-					finalValue <- client.query(getKv, "key1")
-					allValues <- client.query(getSet, "key1")
+					_ <- client.append(events, "key2" -> "?")
+					_ <- client.append(events, "key3" -> "?")
+					finalKey1Value <- client.query(getKv, "key1")
+					allKey1Values <- client.query(getSet, "key1")
 					allKeys <- client.query(getAllKeys, ())
 				} yield {
 					expect.all(
-						clue(finalValue) === List("value3"),
+						clue(initialKey1Value) === List("value1"),
+						clue(finalKey1Value) === List("value3"),
 						
 						// sets are sorted lexicographically within a single partition
-						clue(allValues) === List("value1", "value2", "value3"),
+						clue(allKey1Values) === List("value1", "value2", "value3"),
 						
-						// but multi-partitioning ordering is undefined
+						// // but multi-partitioning ordering is undefined
 						clue(allKeys.sorted) === List("key1", "key2", "key3"),
 					)
 				}

@@ -48,13 +48,13 @@ class InstanceController(
 	override def append(request: AppendRequest, ctx: Metadata): IO[Response] = GrpcError.wrap {
 		logErrors(s"appending to ${request.depot}") {
 			for {
-				op <- IO.fromTry(requestResolver.resolveAppend(request))
+				waiter <- Deferred[IO, Try[AckReturns]]
+				op <- IO.fromTry(requestResolver.resolveAppend(request, Some(waiter)))
 				taskId = config.taskFor(op.partition)
 				task <- requireLeader(taskId)
-				waiter <- Deferred[IO, AckReturns]
-				_ <- task.append(op.value.copy())
-				result <- waiter.get
-				serialized = Codec.encode(result)(using AckReturns.codec(topologies))
+				_ <- task.append(op.value)
+				result <- waiter.get.flatMap(IO.fromTry)
+				serialized = Codec.encode[AckReturns](result)(using AckReturns.codec(topologies))
 			} yield Response.of(value = Some(ByteString.copyFrom(serialized)))
 		}
 	}
@@ -62,12 +62,12 @@ class InstanceController(
 	override def query(request: QueryRequest, ctx: Metadata): IO[Response] = GrpcError.wrap {
 		logErrors(s"running query ${request.query}") {
 			for {
-				op <- IO.fromTry(requestResolver.resolveQuery(request))
+				reply <- Deferred[IO, Try[Any]]
+				op <- IO.fromTry(requestResolver.resolveQuery(request, Some(reply)))
 				taskId = config.taskFor(op.partition)
 				task <- requireLeader(taskId)
-				reply <- Deferred[IO, Try[Any]]
-				_ <- task.enqueue(op.value.copy(reply = Some(reply)))
-				result <- reply.get
+				_ <- task.enqueue(op.value)
+				result <- reply.get.flatMap(IO.fromTry)
 				serialized = Codec.encode(result)(using op.value.q.topology.codec.asAnyF)
 			} yield Response.of(value = Some(ByteString.copyFrom(serialized)))
 		}

@@ -31,7 +31,6 @@ final class EvalState(base: PStateView, val deadline: Instant) extends PStateVie
 	def put(key: PStateKey, value: Option[Bytes]): SyncIO[Unit] = {
 		SyncIO(pstateUpdates.put(key, value)).void
 	}
-	
 
 	override def get(key: PStateKey) =
 		pstateUpdates.get(key).fold(base.get(key))(SyncIO.pure)
@@ -59,6 +58,12 @@ object EvalState {
 		private val continuationBuffer = new mutable.ArrayBuffer[EvalContinuation]()
 		private val evalSinkBuffer = new mutable.ArrayBuffer[LocalEvalSink[?]]()
 		private val localResultsBuffer = new mutable.ArrayBuffer[(LocalEvalSink[Any], EdgeId, List[Any])]
+		
+		override def toString(): String = s"Outputs(notifications=${notificationBuffer.size
+			}, continuations=${continuationBuffer.size
+			}, evalSinks=${evalSinkBuffer.size
+			}, localResults=${localResultsBuffer.size
+			})"
 
 		def notifications: Seq[(Origin, EvalNotification)] = notificationBuffer.toSeq
 

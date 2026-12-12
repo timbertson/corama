@@ -21,11 +21,13 @@ object ApiError {
 	def notLeader(leader: Option[InstanceId]) = apply(NotLeader(leader))
 	def notFound(msg: String) = TaggedError(s"Not found: $msg", NotFound)
 	val timeout = apply(Timeout)
+	val canceled = apply(Canceled)
 }
 
 object ErrorTag {
 	implicit val show: Show[ErrorTag] = Show.show {
 		case NotLeader(leader) => s"NotLeader (current: ${leader})"
+		case Canceled => "Canceled"
 		case NotFound => "NotFound"
 		case Timeout => "Timeout"
 		case Unknown => "Unknown"
@@ -43,14 +45,20 @@ object ErrorTag {
 	def extract(err: Throwable): ErrorTag = {
 		err match {
 			case err: StatusRuntimeException => err.getStatus().getCode() match {
-				case Code.UNAVAILABLE if err.getTrailers().containsKey(leaderHeader) => {
-					val leaderHint = Option(err.getTrailers().get(leaderHeader))
-						.filter(_.nonEmpty)
-						.map(InstanceId.apply)
-					NotLeader(leaderHint)
+				case Code.UNAVAILABLE => {
+					val trailers = Option(err.getTrailers)
+					val maybeEmptyLeaderHint = trailers.flatMap { trailers =>
+						Option(trailers.get(leaderHeader))
+					}
+					maybeEmptyLeaderHint match {
+						case None => Unknown
+						case Some(hint) =>
+							NotLeader(Option.when(hint.nonEmpty)(InstanceId(hint)))
+					}
 				}
 				case Code.NOT_FOUND => NotFound
 				case Code.DEADLINE_EXCEEDED => Timeout
+				case Code.CANCELLED => Canceled
 				case _ => Unknown
 			}
 
@@ -64,6 +72,11 @@ object ErrorTag {
 
 	case object Timeout extends ErrorTag {
 		def grpcCode: Code = Code.DEADLINE_EXCEEDED
+	}
+
+	// Canceled can be triggered by notLeader, but also by other errors
+	case object Canceled extends ErrorTag {
+		def grpcCode: Code = Code.CANCELLED
 	}
 
 	case object Unknown extends ErrorTag {

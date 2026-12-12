@@ -60,6 +60,10 @@ final class Topologies {
 	def pstates: Map[PStateId, PState] = builtPstates.map(p => p.id -> p).toMap
 	def depots: Map[DepotId, Depot[Any]] = builtDepots.map(d => d.id -> d).toMap
 	def queries: Map[QueryId, QueryTopology[Any, Any]] = builtQueries.map(q => q.id -> q).toMap
+	
+	private[corama] def getDepot(id: DepotId) = {
+		depots.get(id).toRight(new RuntimeException(s"Unknown depot: $id"))
+	}
 
 	private[corama] def declared(t: Topology[?, ?]): Boolean = built.exists(_ eq t)
 

@@ -301,14 +301,4 @@ class Eval(
 
 		continueTopology(continuation.nodes, envs, startingEdgeId)
 	}
-
-	def invoke[S, A, R](q: QueryTopology[S, R], value: S): IO[R] = {
-		???
-		// val t = q.topology
-		// val env: Env = Map(t.builder.input.vid -> value)
-		// EvalSink.local(t.output.vid, t.agg, EdgeId.startingEdge(t.id)).flatMap { results =>
-		// 	runTopologyEval(results, t, List(env))
-		// }
-	}
-
 }

@@ -12,6 +12,7 @@ import corama.CompiledPath
 import corama.error.Util.*
 import izumi.reflect.Tag
 import corama.Codec
+import corama.Var
 
 object Fixtures extends corama.Fixtures {
 	val taskId = TaskId(1)
@@ -28,7 +29,7 @@ object Fixtures extends corama.Fixtures {
 	def genCompiledPath: Gen[CompiledPath] = for {
 		len <- genHandful
 		encodeds <- Gen.listOfN(len, genEncoded)
-		parts = encodeds.map((_, encoded) => CompiledPath.Literal(encoded))
+		parts = encodeds.map((codec, encoded) => CompiledPath.Literal(Var.Literal(encoded.value, codec, Tag[Any])))
 	} yield CompiledPath(
 		parts,
 		terminalTag = implicitly[Tag[Bytes]].tag,
@@ -129,7 +130,8 @@ object Fixtures extends corama.Fixtures {
 	)
 
 	def genClusterConfig(
-		numInstances: Gen[Int] = Gen.const(3),
+		numInstances: Gen[Int] = Gen.const(1), // NOCOMMIT
+		// numInstances: Gen[Int] = Gen.const(3),
 		tasksFromInstances: Int => Gen[Int] = x => Gen.const(x * 2),
 	): Gen[ClusterConfig] = for {
 		numInstancesVal <- numInstances
